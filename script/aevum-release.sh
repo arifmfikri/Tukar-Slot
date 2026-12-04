@@ -41,7 +41,7 @@ case "$mode" in
 tx=json.load(sys.stdin)
 assert tx.get("to") is None and tx["input"].lower() == sys.argv[1].lower(), "Bytecode atau argumen constructor tidak cocok dengan transaksi"
 print("Creation bytecode dan argumen constructor cocok.")' "$creation${constructor#0x}"
-    "$forge" verify-contract --chain-id 44005 --verifier blockscout --verifier-url "$explorer/api" \
+    "$forge" verify-contract --chain 44005 --verifier blockscout --verifier-url "$explorer/api" \
       --compiler-version v0.8.30+commit.73712a01 --evm-version osaka --num-of-optimizations 200 \
       --guess-constructor-args --rpc-url "$rpc" --watch "$market" src/TukarSlot.sol:TukarSlot
     ;;

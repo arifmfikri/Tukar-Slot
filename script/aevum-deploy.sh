@@ -93,6 +93,6 @@ if [[ "$mode" == deploy ]]; then
   printf 'Konfirmasi Aevum 44005, organizer %s, tenggat %s, nonce %s. Ketik DEPLOY: ' "$deployer" "$deadline" "$nonce"
   read -r answer
   [[ "$answer" == DEPLOY ]] || fail 'Deployment dibatalkan.'
-  "$forge" create "$target" --rpc-url "$rpc" --chain-id 44005 --from "$deployer" --nonce "$nonce" --value 0 \
+  "$forge" create "$target" --rpc-url "$rpc" --chain 44005 --from "$deployer" --nonce "$nonce" --value 0 \
     --broadcast "${signer[@]}" --constructor-args "$token" "$deadline"
 fi
