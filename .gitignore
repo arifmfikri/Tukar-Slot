@@ -1,0 +1,39 @@
+# Rahasia dan konfigurasi lokal (jangan abaikan .env.example)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.keystore
+keystore/
+keystores/
+*.jks
+secrets/
+
+# Catatan kerja dan draf pengiriman
+/AGENTS.md
+/docs/SUBMISSION-DRAFT.md
+/docs/DEMO-SCRIPT.md
+
+# Dependensi dan hasil build web
+node_modules/
+dist/
+build/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# Hasil build dan cache Foundry
+.tools/
+out/
+cache/
+broadcast/
+lib/
+
+# Log dan file lokal editor/OS
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
