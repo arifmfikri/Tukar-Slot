@@ -1,0 +1,27 @@
+{
+  "name": "tukarslot-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node --env-file-if-exists=.env dist/server.js",
+    "db:migrate": "node --env-file-if-exists=.env dist/setup.js migrate",
+    "db:seed": "node --env-file-if-exists=.env dist/setup.js seed",
+    "test": "node --env-file-if-exists=.env --test test/api.mjs"
+  },
+  "dependencies": {
+    "express": "5.3.0",
+    "express-rate-limit": "8.7.6",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6",
+    "@types/node": "24.19.5",
+    "@types/pg": "8.23.1",
+    "typescript": "5.9.3"
+  }
+}
