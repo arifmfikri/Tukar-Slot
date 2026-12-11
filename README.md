@@ -24,14 +24,11 @@ Tukar-Slot/
 │   ├── vite.config.ts   # Proxy /api untuk pengembangan dan preview lokal
 │   └── vercel.mjs       # Rewrite API dan fallback SPA
 ├── backend/
-│   ├── src/             # Express, sesi, rate limit, dan adaptor email
-│   ├── migrations/      # Skema R1 dan migrasi siklus akun
-│   ├── test/            # Tes API dengan database dan inbox sintetis
-│   ├── .env.example
-│   └── vercel.json      # Proyek Express di Vercel
-└── docs/
-    ├── ASSETS.md        # Sumber dan lisensi aset
-    └── MVP.md           # Peran, batas, dan kriteria penerimaan
+    ├── src/             # Express, sesi, rate limit, dan adaptor email
+    ├── migrations/      # Skema R1 dan migrasi siklus akun
+    ├── test/            # Tes API dengan database dan inbox sintetis
+    ├── .env.example
+    └── vercel.json      # Proyek Express di Vercel
 ```
 
 Ilustrasi panggung dan avatar motif tiket dirender dengan CSS. Aset serta lisensi font dicatat di [Aset visual](docs/ASSETS.md). Branch revisi adalah `pivot/r1-routes-frost-neon`. Checkpoint marketplace R1 tersedia di `dfde07c` pada `pivot/pasar-tiket-web`.
