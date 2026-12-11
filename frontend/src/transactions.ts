@@ -4,15 +4,10 @@ import {
 import { marketAbi, tokenAbi } from './abi';
 import { money, Offer, seatId, snapshot, type ChainConfig, type Seat, type Snapshot } from './chain';
 import { provider } from './wallet';
+import { PurchaseStopped } from './transaction-errors';
 
 type Operation = 'open' | 'cancel' | 'buy';
-export type Progress = (text: string, hash?: Hash) => void;
-
-export class PurchaseStopped extends Error {
-  constructor(public readonly allowanceNotice: string, cause: unknown) {
-    super(transactionError(cause), { cause });
-  }
-}
+type Progress = (text: string, hash?: Hash, receiptState?: 'pending' | 'received') => void;
 
 export async function transact(
   config: ChainConfig, account: Address, assertIdentity: () => Promise<void>,
@@ -20,6 +15,7 @@ export async function transact(
 ) {
   if (!provider) throw new Error('Wallet browser tidak ditemukan.');
   const connectedProvider = provider;
+  const localAnvil = config.chain.id === 31337;
   const { client, chain, market, token } = config;
   const wallet = createWalletClient({ chain, transport: custom(provider, { retryCount: 0 }), account });
   const contract = { address: market, abi: marketAbi, account } as const;
@@ -36,19 +32,46 @@ export async function transact(
     await assertIdentity();
   }
 
+  async function walletWriteOptions(live: Snapshot) {
+    await checkWalletBlock(live);
+    if (!localAnvil) return {};
+    // MetaMask may keep the old nonce after the local Anvil fixture is rebuilt.
+    const nonce = await client.getTransactionCount({ address: account, blockTag: 'pending' });
+    await assertIdentity();
+    return { nonce };
+  }
+
+  async function nonceGap(hash: Hash) {
+    if (!localAnvil) return undefined;
+    try {
+      const transaction = await client.getTransaction({ hash });
+      if (transaction.blockNumber !== null || transaction.from.toLowerCase() !== account.toLowerCase()) return undefined;
+      const next = await client.getTransactionCount({ address: account, blockTag: 'pending' });
+      return transaction.nonce > next ? { queued: transaction.nonce, next } : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   async function receipt(hash: Hash, label: string) {
     const pending = label + ' · Menunggu konfirmasi';
-    report(pending, hash);
+    report(pending, hash, 'pending');
+    const gap = await nonceGap(hash);
+    if (gap) {
+      throw new Error('Transaksi masih antre di Anvil. Nonce wallet ' + gap.queued +
+        ', Anvil menunggu ' + gap.next + '. Periksa riwayat wallet di jaringan Anvil.');
+    }
     let cancelled = false;
     const result = await client.waitForTransactionReceipt({
       hash, timeout: 60_000,
       onReplaced({ reason, transactionReceipt }) {
         cancelled = reason === 'cancelled';
-        report(pending, transactionReceipt.transactionHash);
+        report(pending, transactionReceipt.transactionHash, 'pending');
       },
     }).catch(() => {
       throw new Error('Konfirmasi belum dapat diperiksa. Gunakan hash transaksi untuk memeriksa status sebelum mencoba lagi.');
     });
+    report(label + ' · Receipt diterima', result.transactionHash, 'received');
     if (cancelled) throw new Error(label + ' dibatalkan oleh transaksi pengganti.');
     if (result.status !== 'success') throw new Error(label + ' gagal di chain.');
     return result;
@@ -77,9 +100,9 @@ export async function transact(
       ...contract, functionName: open ? 'openOffer' : 'cancelOffer', args: [seatId],
       blockNumber: before.block.number,
     });
-    await checkWalletBlock(before);
+    const options = await walletWriteOptions(before);
     report('Konfirmasi penawaran di wallet');
-    const result = await receipt(await wallet.writeContract(request), 'Penawaran');
+    const result = await receipt(await wallet.writeContract({ ...request, ...options }), 'Penawaran');
     const matched = open
       ? parseEventLogs({ abi: marketAbi, eventName: 'OfferOpened', logs: result.logs }).some(
         ({ address, args }) => fromMarket(address) && args.seatId === seatId &&
@@ -102,9 +125,9 @@ export async function transact(
       const { request } = await client.simulateContract({
         ...currency, functionName: 'approve', args: [market, expected.price],
       });
-      await checkWalletBlock(before);
+      const options = await walletWriteOptions(before);
       report('Setujui allowance sesuai harga di wallet');
-      const hash = await wallet.writeContract(request);
+      const hash = await wallet.writeContract({ ...request, ...options });
       approvalSubmitted = true;
       const result = await receipt(hash, 'Persetujuan token');
       const approved = parseEventLogs({ abi: tokenAbi, eventName: 'Approval', logs: result.logs }).some(
@@ -119,9 +142,9 @@ export async function transact(
     const { request } = await client.simulateContract({
       ...contract, functionName: 'buySeat', args: [seatId, expected.offerId],
     });
-    await checkWalletBlock(ready);
+    const options = await walletWriteOptions(ready);
     report('Konfirmasi pembayaran di wallet');
-    const result = await receipt(await wallet.writeContract(request), 'Pembayaran');
+    const result = await receipt(await wallet.writeContract({ ...request, ...options }), 'Pembayaran');
 
     const matched = parseEventLogs({ abi: marketAbi, eventName: 'SeatTransferred', logs: result.logs }).some(
       ({ address, args }) => fromMarket(address) && args.seatId === seatId && args.offerId === expected.offerId &&
@@ -140,14 +163,4 @@ export async function transact(
     if (notice) throw new PurchaseStopped(notice, error);
     throw error;
   }
-}
-
-export function transactionError(error: unknown) {
-  if (!(error instanceof Error)) return 'Transaksi gagal. Segarkan data lalu coba lagi.';
-  const details = error.message;
-  if (/4001|user rejected|user denied/i.test(details)) return 'Tanda tangan dibatalkan di wallet.';
-  if (/StaleOffer|OfferNotOpen|TransferClosed/.test(details)) return 'Penawaran berubah atau sudah tidak tersedia. Tinjau ulang kursi.';
-  if (/timed out|timeout/i.test(details)) return 'Konfirmasi belum dapat diperiksa. Gunakan hash transaksi bila tersedia.';
-  if (!details.includes('\n') && details.length < 200) return details;
-  return 'Transaksi gagal. Periksa wallet, jaringan, dan data penawaran.';
 }

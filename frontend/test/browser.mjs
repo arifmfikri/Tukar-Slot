@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
-import { createPublicClient, encodeFunctionData, getAddress, http, keccak256, parseAbi, stringToHex } from 'viem';
+import { createPublicClient, encodeFunctionData, getAddress, http, keccak256, parseAbi, parseEventLogs, stringToHex } from 'viem';
 
 process.loadEnvFile('.env.local');
 const rpc = 'http://127.0.0.1:8546';
@@ -22,6 +22,8 @@ const abi = parseAbi([
   'function balanceOf(address) view returns (uint256)',
   'function allowance(address, address) view returns (uint256)',
   'function approve(address, uint256) returns (bool)',
+  'event SeatTransferred(bytes32 indexed seatId,uint64 indexed offerId,address indexed seller,address buyer,uint256 price)',
+  'event Transfer(address indexed from,address indexed to,uint256 value)',
 ]);
 const readSeat = () => client.readContract({ address: market, abi, functionName: 'getSeat', args: [seatId] });
 const balance = account => client.readContract({ address: token, abi, functionName: 'balanceOf', args: [account] });
@@ -45,13 +47,16 @@ try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN || '/usr/bin/chromium', headless: true });
   async function pageFor(account, mobile = false) {
     const page = await browser.newPage({ viewport: mobile ? { width: 375, height: 812 } : { width: 1440, height: 940 },
-      isMobile: mobile, hasTouch: mobile });
+      isMobile: mobile, hasTouch: mobile, reducedMotion: mobile ? 'reduce' : 'no-preference' });
     await page.exposeFunction('readAnvilTestBlock', number =>
       client.request({ method: 'eth_getBlockByNumber', params: [number, false] }));
     await page.exposeFunction('sendAnvilTestTransaction', async (tx, mode) => {
       assert.equal(await client.getChainId(), 31337);
       assert([organizer, seller, buyer, second].includes(getAddress(tx.from)));
       assert([market, token].includes(getAddress(tx.to)));
+      const nextNonce = await client.getTransactionCount({ address: getAddress(tx.from), blockTag: 'pending' });
+      assert.equal(Number(tx.nonce), nextNonce, 'Wallet harus menerima nonce dari Anvil aktif');
+      if (mode === 'nonceGap') tx = { ...tx, nonce: '0x' + (nextNonce + 3).toString(16) };
       if (mode === 'timeout') {
         const hash = '0x' + 'a'.repeat(64);
         hashes.push({ hash, data: tx.data, from: getAddress(tx.from) });
@@ -126,7 +131,38 @@ try {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   }
 
+  async function enterEvent(page, mobile = false) {
+    const browse = page.getByRole('link', { name: 'Jelajahi acara' });
+    if (mobile) {
+      assert(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches &&
+        getComputedStyle(document.documentElement).scrollBehavior === 'auto' &&
+        getComputedStyle(document.querySelector('.hero-stage .stage-arch')).animationName === 'none'));
+      await browse.tap();
+    } else {
+      await browse.focus();
+      assert(await browse.evaluate(element => element.matches(':focus-visible') &&
+        getComputedStyle(element).outlineStyle !== 'none'));
+      await browse.press('Enter');
+    }
+    await page.waitForURL('**/#katalog');
+    const card = page.locator('#katalog article');
+    await card.getByRole('heading', { name: 'Pendar Malam' }).waitFor();
+    const detailLink = card.getByRole('link', { name: 'Lihat detail Pendar Malam' });
+    if (mobile) {
+      await detailLink.tap();
+    } else {
+      await page.keyboard.press('Tab');
+      assert(await detailLink.evaluate(element => element === document.activeElement));
+      await detailLink.press('Enter');
+    }
+    await page.waitForURL('**/#detail');
+    await page.locator('#detail').getByRole('heading', { name: 'A-07', exact: true }).waitFor();
+    await page.locator('#detail').getByText('2 tUSD8', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(async () => (await window.ethereum.request({ method: 'eth_accounts' })).length), 0);
+  }
+
   const desktop = await pageFor(seller);
+  await enterEvent(desktop);
   await waitText(desktop, 'A-07');
   await waitText(desktop, 'Penawaran belum dibuka');
   await noOverflow(desktop);
@@ -152,14 +188,40 @@ try {
   assert.equal(await timeoutPage.getByRole('button', { name: 'Salin 0x' + 'a'.repeat(64) }).count(), 1);
   assert.equal(hashes.length, beforeTimeout + 1);
   assert.equal((await readSeat()).offerStatus, 0);
+  await timeoutPage.reload();
+  await waitText(timeoutPage, 'Receipt belum terverifikasi');
+  assert.equal(await timeoutPage.getByRole('button', { name: 'Salin 0x' + 'a'.repeat(64) }).count(), 1);
+  assert.equal(hashes.length, beforeTimeout + 1);
+  await click(timeoutPage, 'Hapus dari daftar');
+  assert.equal(await timeoutPage.getByRole('button', { name: 'Salin 0x' + 'a'.repeat(64) }).count(), 0);
   await timeoutPage.close();
+
+  // Modelkan wallet yang menimpa nonce dengan data dari sesi Anvil lama.
+  const queuedPage = await pageFor(seller);
+  await connect(queuedPage);
+  await queuedPage.evaluate(() => window.walletTest.mode('nonceGap'));
+  const beforeQueued = hashes.length;
+  await click(queuedPage, 'Buka penawaran');
+  try {
+    await waitText(queuedPage, 'Transaksi masih antre di Anvil. Nonce wallet 3, Anvil menunggu 0. Periksa riwayat wallet di jaringan Anvil.');
+    assert.equal(hashes.length, beforeQueued + 1);
+    assert.equal((await readSeat()).offerStatus, 0);
+    assert.equal((await client.getTransaction({ hash: hashes.at(-1).hash })).nonce, 3);
+  } finally {
+    if (hashes.length > beforeQueued) {
+      await client.request({ method: 'anvil_dropTransaction', params: [hashes.at(-1).hash] });
+    }
+    await queuedPage.close();
+  }
 
   await client.request({ method: 'evm_setAutomine', params: [false] });
   let cancelledHash;
   try {
+    let originalReads = 0;
     const originalRead = desktop.waitForResponse(response => {
       if (response.url() !== rpc + '/') return false;
-      return response.request().postDataJSON()?.method === 'eth_getTransactionByHash';
+      if (response.request().postDataJSON()?.method !== 'eth_getTransactionByHash') return false;
+      return ++originalReads >= 2;
     });
     await desktop.evaluate(() => window.walletTest.mode('pending'));
     await click(desktop, 'Buka penawaran');
@@ -185,11 +247,15 @@ try {
   assert.equal((await readSeat()).offerId, 1n);
 
   const mobile = await pageFor(buyer, true);
+  await enterEvent(mobile, true);
   await waitText(mobile, 'Tersedia');
   await noOverflow(mobile);
   await connect(mobile);
   await click(mobile, 'Beli kursi');
-  await mobile.getByRole('dialog').waitFor();
+  const purchaseDialog = mobile.getByRole('dialog', { name: 'Konfirmasi pembelian A-07' });
+  await purchaseDialog.getByText('2 tUSD8', { exact: true }).waitFor();
+  await purchaseDialog.getByText('#1', { exact: true }).waitFor();
+  await purchaseDialog.getByRole('button', { name: 'Salin ' + seller, exact: true }).waitFor();
   await noOverflow(mobile);
 
   // A successful receipt without the matching event cannot confirm cancellation.
@@ -259,11 +325,23 @@ try {
   await click(mobile, 'Lanjutkan di wallet');
   await waitText(mobile, 'Kursi sudah dialihkan');
   await waitText(mobile, 'Sudah dialihkan');
+  await mobile.locator('#katalog').getByText('Sudah dialihkan', { exact: true }).waitFor();
+  await mobile.locator('#detail').getByText('Sudah dialihkan', { exact: true }).waitFor();
   assert.equal(hashes.length, beforePurchase + 2);
   assert.equal(hashes.at(-2).data, encodeFunctionData({ abi, functionName: 'approve', args: [market, 2_000_000n] }));
   const purchase = hashes.at(-1).hash;
-  assert.equal((await client.waitForTransactionReceipt({ hash: purchase })).status, 'success');
+  const purchaseReceipt = await client.waitForTransactionReceipt({ hash: purchase });
+  assert.equal(purchaseReceipt.status, 'success');
   const sold = await readSeat();
+  assert(parseEventLogs({ abi, logs: purchaseReceipt.logs, eventName: 'SeatTransferred' }).some(({ address, args }) =>
+    getAddress(address) === market && args.seatId === seatId && args.offerId === sold.offerId &&
+    args.seller === seller && args.buyer === buyer && args.price === 2_000_000n));
+  assert(parseEventLogs({ abi, logs: purchaseReceipt.logs, eventName: 'Transfer' }).some(({ address, args }) =>
+    getAddress(address) === token && args.from === buyer && args.to === seller && args.value === 2_000_000n));
+  const holderRow = mobile.locator('#detail .sale-fields > .field').filter({ hasText: 'Pemegang kursi' });
+  await holderRow.getByRole('button', { name: 'Salin ' + buyer, exact: true }).waitFor();
+  await mobile.locator('#aktivitas').getByRole('button', { name: 'Salin ' + purchase, exact: true }).waitFor();
+  assert.equal(await mobile.getByText('Receipt belum terverifikasi', { exact: true }).count(), 0);
   const sellerAfter = await balance(seller);
   const buyerAfter = await balance(buyer);
   assert.equal(sold.holder, buyer);
@@ -302,8 +380,21 @@ try {
   await click(mobile, 'Batalkan penawaran');
   await waitText(mobile, 'Pembatalan penawaran terkonfirmasi');
 
+  const wrongRpcPage = await pageFor(seller);
+  await wrongRpcPage.route(rpc + '/', route => {
+    const request = route.request().postDataJSON();
+    if (request?.method !== 'eth_chainId') return route.continue();
+    return route.fulfill({
+      headers: { 'access-control-allow-origin': new URL(url).origin },
+      json: { jsonrpc: '2.0', id: request.id, result: '0x1' },
+    });
+  });
+  await wrongRpcPage.reload();
+  await waitAlert(wrongRpcPage, 'Chain ID RPC 1 tidak cocok dengan konfigurasi 31337.');
+  await wrongRpcPage.close();
+
   console.log(JSON.stringify({
-    result: 'Desktop 1440px, mobile 375px, cancel/relist, stale ID, wrong chain, rejection, account change, RPC recovery, replacement cancellation, mismatched receipt, remaining allowance, wallet block check, block deadline, and real Anvil receipts passed',
+    result: 'Desktop 1440px keyboard, mobile 375px touch and reduced motion, catalogue to purchase, persistent uncertain hash, stale local nonce, wrong RPC chain, cancel/relist, stale ID, wrong chain, rejection, account change, RPC recovery, replacement cancellation, mismatched receipt, remaining allowance, wallet block check, block deadline, and real Anvil receipts passed',
     approval: hashes.findLast(tx => tx.data.startsWith('0x095ea7b3')).hash,
     purchase, cancelledHash, staleHash, holderBefore, holderAfter: sold.holder,
     sellerBefore: String(sellerBefore), sellerAfter: String(sellerAfter),

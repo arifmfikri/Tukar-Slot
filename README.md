@@ -1,16 +1,16 @@
 # 🎟️ TukarSlot
 
-TukarSlot adalah aplikasi pengalihan kursi workshop kampus dengan pembayaran tUSD8 pada harga tiket awal.
+TukarSlot adalah pasar tiket ekstra konser yang memungkinkan pemegang mengalihkan kursi dengan pembayaran tUSD8 pada harga awal.
 
 ## 📖 Deskripsi Proyek
 
-Saat peserta berhalangan hadir, kursinya dapat ditawarkan kepada peserta pengganti. Kontrak mencatat harga sejak penerbitan. Pembelian mengirim tUSD8 langsung ke penjual dan mengalihkan hak kursi dalam satu transaksi. Jika pembayaran gagal, penjual tetap menjadi pemegang kursi.
+Saat penonton berhalangan hadir, kursinya dapat ditawarkan kepada penonton lain. Kontrak mencatat harga sejak penerbitan. Pembelian mengirim tUSD8 langsung ke penjual dan mengalihkan hak kursi dalam satu transaksi. Jika pembayaran gagal, penjual tetap menjadi pemegang kursi.
 
-MVP mencakup satu acara, satu kursi demo A-07, kontrak TukarSlot, dan web app. Panitia memakai fixture untuk menerbitkan kursi. Web app menampilkan pemegang terkini dan mendukung aksi penjual serta pembeli. Verifikasi akses fisik berada di luar MVP.
+MVP mencakup konser fiktif Pendar Malam di Bandung, kursi demo A-07, kontrak TukarSlot, dan web app. Pengunjung dapat membuka katalog dan melihat harga serta status kursi tanpa wallet. Panitia memakai fixture untuk menerbitkan kursi. Web app menampilkan pemegang terkini dan mendukung aksi penjual serta pembeli. Verifikasi akses fisik berada di luar MVP.
 
 ## ✨ Fitur Utama
 
-- Dashboard responsif untuk status A-07, harga, pemegang, ID penawaran, dan tenggat.
+- Beranda responsif dengan katalog konser dan detail acara. Harga, pemegang, ID penawaran, dan tenggat A-07 dibaca dari kontrak.
 - Penjual dapat membuka dan membatalkan penawaran. Pembukaan ulang menghasilkan ID baru.
 - Dialog pembelian mengunci ID penawaran dan menampilkan penjual, harga, alamat kontrak, serta jaringan. Bila diperlukan, wallet diminta menyetujui allowance sebesar harga tiket.
 - Pengalihan ditandai terkonfirmasi setelah receipt sukses memuat event yang cocok dengan aksi. Status kursi terkini dibaca terpisah dari bukti transaksi.
@@ -25,6 +25,7 @@ Tukar-Slot/
 ├── foundry.toml
 ├── .gitignore
 ├── docs/
+│   ├── ASSETS.md                 # Sumber dan lisensi visual
 │   └── MVP.md                    # Cakupan dan kriteria penerimaan
 ├── src/
 │   ├── TukarSlot.sol             # Penerbitan dan pengalihan kursi
@@ -46,6 +47,7 @@ Tukar-Slot/
     ├── tsconfig.json
     ├── sync-abi.mjs              # Salin ABI dari artefak build
     ├── src/
+    │   ├── fonts/                # Font WOFF2
     │   ├── abi.ts
     │   ├── App.tsx
     │   ├── chain.ts
@@ -58,6 +60,8 @@ Tukar-Slot/
 ```
 
 `.tools/`, `lib/`, `out/`, `cache/`, `broadcast/`, `frontend/node_modules/`, `frontend/dist/`, dan `frontend/.env.local` dihasilkan atau diisi secara lokal.
+
+Ilustrasi panggung menggunakan CSS. Sumber font dan lisensinya tercatat di [Aset visual](docs/ASSETS.md).
 
 ## 🛠️ Requirements
 
@@ -155,7 +159,11 @@ npm run build
 npm audit
 ```
 
-Format, kompilasi, dan **13 tes Foundry** lulus. Dua peringatan `block.timestamp` berkaitan dengan validasi tenggat pada deployment dan pada aksi transfer. Aturannya tetap berbasis waktu blok. Penawaran dapat dibuka atau dibeli sebelum tenggat dan pembatalan penawaran aktif tetap tersedia tepat pada tenggat maupun sesudahnya. UI memakai waktu blok yang sama. Pemeriksaan TypeScript dan build Vite lulus. `npm audit` melaporkan **0 temuan**. Vite masih memperingatkan ukuran chunk utama sekitar 557 kB (176 kB gzip).
+Format, kompilasi, dan **13 tes Foundry** lulus. Dua peringatan `block.timestamp` berkaitan dengan validasi tenggat pada deployment dan pada aksi transfer. Aturannya tetap berbasis waktu blok. Penawaran dapat dibuka atau dibeli sebelum tenggat dan pembatalan penawaran aktif tetap tersedia tepat pada tenggat maupun sesudahnya. UI memakai waktu blok yang sama. Pemeriksaan TypeScript dan build Vite lulus. `npm audit` melaporkan **0 temuan**. Vite masih memperingatkan ukuran chunk utama. Modul transaksi dimuat saat pertama dipakai, sehingga JavaScript awal turun dari 558,49 kB menjadi 533,82 kB (175,94 kB menjadi 168,80 kB dengan gzip).
+
+### Pemeriksaan beranda
+
+Di Chromium pada lebar 1440, 375, dan 320 px, CTA membuka katalog, tautan kartu membuka detail A-07, dan pengunjung dapat membaca status tanpa wallet. Pemeriksaan meliputi fokus keyboard, sentuhan, penyalinan alamat lengkap, kontras tombol dan panel, reduced motion, serta ketiadaan scroll horizontal.
 
 ### Tes Chromium pada Anvil terisolasi
 
@@ -185,7 +193,7 @@ Chromium lulus pada lebar **1440 px** dan **375 px**. Tes mencakup buka, batal, 
 
 Pada pengujian terakhir, hash pembelian `0x1f518a213ba8aba5aafde561206a97a88decac41305b542c0214eeb5df6fe9ef` memindahkan A-07 dari `0x70997970C51812dc3A010C7d01b50e0d17dc79C8` ke `0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC`. Saldo penjual **0 → 2 tUSD8**, pembeli **10 → 8 tUSD8**, dan pembeli kedua **10 → 10 tUSD8**. Script tes mengembalikan snapshot node uji, sehingga hash ini hanya tercatat sebagai bukti hasil pengujian.
 
-Provider tes memakai akun Anvil. Tanda tangan lewat ekstensi MetaMask masih perlu diperiksa dengan dua akun uji seperti langkah 4.
+Suite juga mengikuti CTA katalog sampai detail, menguji keyboard dan reduced motion, lalu mencocokkan event pengalihan dan transfer token dengan pemegang serta saldo terbaru. Hash dengan receipt yang belum dapat diperiksa tetap tersedia setelah halaman dimuat ulang di tab yang sama. Provider tes memakai akun Anvil. Uji beranda baru melalui ekstensi MetaMask masih perlu dilakukan seperti langkah 4.
 
 ## 🌐 Deployment Aevum
 
