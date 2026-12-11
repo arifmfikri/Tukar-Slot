@@ -2,11 +2,15 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createServer } from 'node:net'
 import { setTimeout as pause } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import pg from 'pg'
+import { databaseUrl } from '../dist/database.js'
 
 const run = promisify(execFile)
 const backend = fileURLToPath(new URL('../', import.meta.url))
@@ -20,32 +24,52 @@ export async function freePort() {
 }
 
 export async function testDatabase() {
-  const url = new URL(process.env.TEST_DATABASE_URL)
-  const admin = new pg.Pool({ connectionString: url.href })
-  const schema = 'r1_' + randomBytes(8).toString('hex')
+  const direct = new URL(databaseUrl(process.env.TEST_DATABASE_URL_UNPOOLED, 'direct'))
+  const runtime = new URL(databaseUrl(process.env.TEST_DATABASE_URL, 'pooled'))
+  assert.equal(runtime.hostname.replace(/-pooler(?=\.)/, ''), direct.hostname)
+  assert.equal(runtime.pathname, direct.pathname)
+  const admin = new pg.Pool({ connectionString: direct.href, enableChannelBinding: true })
+  const name = 'routes_' + randomBytes(8).toString('hex') + '_test'
+  const inbox = await mkdtemp(join(tmpdir(), 'tukarslot-mail-'))
   let created = false
   const close = async () => {
     try {
-      if (created) await admin.query('DROP SCHEMA ' + schema + ' CASCADE')
+      if (created) await admin.query('DROP DATABASE ' + name + ' WITH (FORCE)')
     } finally {
       await admin.end()
+      await rm(inbox, { recursive: true, force: true })
     }
   }
   try {
     const { rows: [current] } = await admin.query('SELECT current_database() AS name')
     assert.match(current.name, /_test$/, 'Gunakan database khusus tes.')
-    await admin.query('CREATE SCHEMA ' + schema)
+    await admin.query('CREATE DATABASE ' + name)
     created = true
-    url.searchParams.set('options', '-csearch_path=' + schema)
-    const env = { ...process.env, TEST_DATABASE_URL: url.href }
+    direct.pathname = runtime.pathname = '/' + name
+    const env = { ...process.env, APP_STAGE: 'test',
+      TEST_DATABASE_URL: runtime.href, TEST_DATABASE_URL_UNPOOLED: direct.href }
     for (const command of ['migrate', 'seed']) {
       await run(process.execPath, ['dist/setup.js', command, '--test'], { cwd: backend, env })
     }
-    return { url: url.href, close }
+    return { url: runtime.href, direct: direct.href, inbox, close }
   } catch (error) {
     await close()
     throw error
   }
+}
+
+export async function inboxMessages(inbox, recipient) {
+  const records = await Promise.all((await readdir(inbox)).filter(file => file.endsWith('.json')).map(async file => {
+    const path = join(inbox, file)
+    return { ...JSON.parse(await readFile(path, 'utf8')), time: (await stat(path)).mtimeMs }
+  }))
+  return records.filter(record => record.to === recipient).sort((a, b) => b.time - a.time)
+}
+
+export function emailLink(message) {
+  const link = message?.text.split('\n').at(-1)
+  if (!link || !link.includes('#token=')) throw new Error('Tautan email tes tidak ditemukan.')
+  return new URL(link)
 }
 
 export async function startNode(args, cwd, env, health) {
@@ -69,13 +93,16 @@ export async function startNode(args, cwd, env, health) {
   throw new Error('Layanan tes belum siap: ' + health)
 }
 
-export function startApi(database, port, origin) {
-  return startNode(['dist/server.js'], backend, { DATABASE_URL: database, PORT: String(port), APP_ORIGIN: origin },
+export function startApi(database, port, origin, inbox) {
+  return startNode(['dist/local.js'], backend, {
+    DATABASE_URL: database, PORT: String(port), APP_ORIGIN: origin,
+    APP_STAGE: 'test', MAIL_TRANSPORT: 'inbox', MAIL_INBOX_DIR: inbox,
+  },
     'http://127.0.0.1:' + port + '/api/health')
 }
 
 export async function databaseState(url) {
-  const pool = new pg.Pool({ connectionString: url })
+  const pool = new pg.Pool({ connectionString: url, enableChannelBinding: true })
   try {
     const { rows: [state] } = await pool.query(`
       SELECT t.seat_code AS "seatCode", u.email AS holder,

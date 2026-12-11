@@ -15,7 +15,7 @@ function derive(password: string, salt: Buffer) {
 }
 
 export function acceptablePassword(value: unknown): value is string {
-  return typeof value === 'string' && value.length >= 12 && Buffer.byteLength(value) <= 128
+  return typeof value === 'string' && Array.from(value).length >= 12 && Buffer.byteLength(value) <= 128
 }
 
 export async function hashPassword(password: string) {
@@ -39,3 +39,15 @@ export function equalToken(left: string | undefined, right: string) {
   return typeof left === 'string' && /^[A-Za-z0-9_-]{43}$/.test(left) &&
     timingSafeEqual(Buffer.from(left), Buffer.from(right))
 }
+
+export function normalizeEmail(value: unknown) {
+  const email = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : undefined
+}
+
+export function isToken(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value)
+}
+
+// Nilai dummy dengan parameter hash yang sama agar login email asing tetap menjalankan scrypt.
+export const dummyPassword = 'scrypt-v1$' + '1'.repeat(32) + '$' + '0'.repeat(128)

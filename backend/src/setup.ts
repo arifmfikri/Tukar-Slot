@@ -1,5 +1,5 @@
 import { readdir, readFile } from 'node:fs/promises'
-import pg from 'pg'
+import { databaseUrl, poolFor } from './database.js'
 import { acceptablePassword, demoEmails, hashPassword } from './auth.js'
 
 const mode = process.argv[2]
@@ -7,14 +7,29 @@ const target = process.argv[3]
 if (!['migrate', 'seed'].includes(mode) || (target && target !== '--test')) {
   throw new Error('Gunakan migrate atau seed, dengan opsi --test jika diperlukan.')
 }
-const connectionString = target ? process.env.TEST_DATABASE_URL : process.env.DATABASE_URL
-if (!connectionString) throw new Error('URL database belum disetel.')
-const pool = new pg.Pool({ connectionString })
+const stage = target ? 'test' : process.env.APP_STAGE
+if (mode === 'seed' && (process.env.VERCEL === '1' || !['development', 'test'].includes(stage ?? ''))) {
+  throw new Error('Seed hanya untuk target pengembangan atau pengujian di luar Vercel.')
+}
+const requireNeon = stage === 'preview' || stage === 'production'
+const runtime = databaseUrl(target ? process.env.TEST_DATABASE_URL : process.env.DATABASE_URL, 'pooled', requireNeon)
+const connectionString = databaseUrl(
+  target ? process.env.TEST_DATABASE_URL_UNPOOLED : process.env.DATABASE_URL_UNPOOLED, 'direct', requireNeon,
+)
+const runtimeTarget = new URL(runtime)
+const migrationTarget = new URL(connectionString)
+if (runtimeTarget.hostname.replace(/-pooler(?=\.)/, '') !== migrationTarget.hostname ||
+    runtimeTarget.pathname !== migrationTarget.pathname || runtimeTarget.port !== migrationTarget.port ||
+    ['host', 'port'].some(key => runtimeTarget.searchParams.get(key) !== migrationTarget.searchParams.get(key))) {
+  throw new Error('URL pooled dan direct harus menunjuk database pada endpoint yang sama.')
+}
+const pool = poolFor(connectionString, 1)
 const client = await pool.connect()
 try {
-  if (target) {
+  if (target || mode === 'seed') {
     const { rows: [db] } = await client.query<{ name: string }>('SELECT current_database() AS name')
-    if (!db.name.endsWith('_test')) throw new Error('Database pengujian harus berakhiran _test.')
+    const suffix = target || stage === 'test' ? '_test' : '_dev'
+    if (!db.name.endsWith(suffix)) throw new Error('Database fixture harus berakhiran ' + suffix + '.')
   }
   await client.query('BEGIN')
   await client.query('SELECT pg_advisory_xact_lock(64451903)')
@@ -36,8 +51,9 @@ try {
     for (const { email, name, password } of accounts) {
       if (!acceptablePassword(password)) throw new Error('Isi semua kata sandi demo dengan 12–128 byte.')
       await client.query(
-        `INSERT INTO users(email, display_name, password_hash) VALUES ($1, $2, $3)
-          ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash`,
+        `INSERT INTO users(email, display_name, password_hash, email_verified_at) VALUES ($1, $2, $3, now())
+          ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash,
+            email_verified_at = COALESCE(users.email_verified_at, EXCLUDED.email_verified_at)`,
         [email, name, await hashPassword(password)],
       )
     }

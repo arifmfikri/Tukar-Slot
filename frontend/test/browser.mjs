@@ -1,120 +1,320 @@
 import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { AxeBuilder } from '@axe-core/playwright'
 import { chromium } from 'playwright-core'
 import { demoEmails } from '../../backend/dist/auth.js'
-import { databaseState, freePort, startApi, startNode, testDatabase } from '../../backend/test/fixture.mjs'
+import { databaseState, emailLink, freePort, inboxMessages, startApi, startNode, testDatabase } from '../../backend/test/fixture.mjs'
 
 const live = process.argv.includes('--live-demo')
 const frontend = fileURLToPath(new URL('../', import.meta.url))
-const demoUrl = 'http://127.0.0.1:5173'
+const proofDirectory = process.env.PROOF_DIR
 const fixture = live ? null : await testDatabase()
 let stopApi, stopVite, browser
-const buyerEmail = demoEmails.buyer
-const sellerEmail = demoEmails.seller
+let app = 'http://127.0.0.1:5173'
+let scans = 0
+const testedWidths = [375, 768, 1440]
 
-async function visible(locator) {
+async function newPage(options) {
+  const context = await browser.newContext(options)
+  return context.newPage()
+}
+
+function heading(page, name) {
+  return page.getByRole('heading', { name, exact: true, level: 1 })
+}
+
+async function show(locator) {
   await locator.waitFor({ state: 'visible' })
 }
 
+async function direct(page, route, title) {
+  const response = await page.goto(app + route)
+  assert.equal(response?.status(), 200)
+  await show(heading(page, title))
+  assert.equal(await page.title(), title + ' · TukarSlot')
+}
+
 async function login(page, email, password) {
-  await page.locator('header').getByRole('link', { name: 'Masuk' }).click()
-  await page.getByLabel('Email').fill(email)
-  await page.getByLabel('Kata sandi').fill(password)
+  await page.getByLabel('Email', { exact: true }).fill(email)
+  await page.getByLabel('Kata sandi', { exact: true }).fill(password)
   await page.getByRole('button', { name: 'Masuk', exact: true }).click()
-  await visible(page.getByRole('heading', { name: 'Tiket Saya' }))
 }
 
-async function checkWidth(page, width) {
-  assert.deepEqual(await page.evaluate(() => ({
-    viewport: window.innerWidth, scroll: document.documentElement.scrollWidth,
-  })), { viewport: width, scroll: width })
+async function viewport(page, width) {
+  await page.setViewportSize({ width, height: width === 375 ? 820 : 900 })
+  assert.deepEqual(await page.evaluate(() => [innerWidth, document.documentElement.scrollWidth]), [width, width])
 }
 
-async function browse(page, url, width) {
-  await page.goto(url)
-  await visible(page.getByRole('heading', { name: 'Pendar Malam' }).first())
-  await page.getByRole('link', { name: 'Jelajahi acara' }).click()
-  assert.equal(new URL(page.url()).hash, '#katalog')
-  const card = page.locator('#katalog')
-  await visible(card.getByText('Penjualan awal habis'))
-  await card.getByRole('link', { name: 'Lihat detail Pendar Malam' }).click()
-  assert.equal(new URL(page.url()).hash, '#detail')
-  await visible(page.getByRole('heading', { name: 'Tiket ekstra', exact: true }))
-  await checkWidth(page, width)
+async function theme(page, name) {
+  await page.getByLabel('Tema tampilan').selectOption(name)
+  const actual = await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor.replace(/\s/g, ''))
+  assert.equal(actual, name === 'dark' ? 'rgb(19,15,32)' : 'rgb(250,244,236)')
+}
+
+async function audit(page, label) {
+  const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  const violations = result.violations.map(item => ({
+    id: item.id, targets: item.nodes.map(node => ({ target: node.target, summary: node.failureSummary })),
+  }))
+  assert.deepEqual(violations, [], label)
+  scans++
+}
+
+async function snapshot(page, file) {
+  if (!proofDirectory) return
+  await mkdir(proofDirectory, { recursive: true, mode: 0o700 })
+  await page.screenshot({ path: join(proofDirectory, file + '.png'), fullPage: true, animations: 'disabled' })
+}
+
+async function routes() {
+  const page = await newPage({ viewport: { width: 768, height: 460 }, colorScheme: 'dark',
+    reducedMotion: 'reduce' })
+  await page.goto(app + '/')
+  await show(page.getByRole('link', { name: 'Jelajahi acara', exact: true }).first())
+  await page.keyboard.press('Tab')
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Lewati ke konten')
+  await page.keyboard.press('Enter')
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'konten')
+
+  await page.getByRole('main').getByRole('link', { name: 'Jelajahi acara', exact: true }).first().click()
+  await page.waitForURL(app + '/acara')
+  await show(heading(page, 'Katalog acara'))
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Katalog acara')
+  await show(page.getByRole('link', { name: 'Lihat detail Pendar Malam' }))
+  await page.evaluate(() => {
+    window.scrollTo(0, 110)
+    window.scrollBeforeDetail = undefined
+    document.querySelector('.event-card .text-link')?.addEventListener('click',
+      () => { window.scrollBeforeDetail = window.scrollY }, { once: true })
+  })
+  await page.getByRole('link', { name: 'Lihat detail Pendar Malam' }).click()
+  await page.waitForURL(app + '/acara/pendar-malam')
+  await show(heading(page, 'Pendar Malam'))
+  assert.equal(await page.getByRole('navigation', { name: 'Navigasi utama' }).getByText('Acara').getAttribute('aria-current'), 'page')
+  await page.goBack()
+  await page.waitForURL(app + '/acara')
+  await page.waitForFunction(() => Math.abs(window.scrollY - window.scrollBeforeDetail) < 3)
+  assert.ok(await page.evaluate(() => window.scrollBeforeDetail > 0))
+  await page.goForward()
+  await show(heading(page, 'Pendar Malam'))
+  assert.equal(await page.evaluate(() => window.scrollY), 0)
+
+  for (const [path, title] of [
+    ['/acara', 'Katalog acara'], ['/acara/pendar-malam', 'Pendar Malam'], ['/masuk', 'Masuk'], ['/daftar', 'Daftar'],
+    ['/lupa-kata-sandi', 'Lupa kata sandi'], ['/reset-kata-sandi', 'Atur ulang kata sandi'],
+    ['/verifikasi-email', 'Verifikasi email'], ['/rute-tidak-ada', 'Halaman tidak ditemukan'],
+  ]) {
+    await direct(page, path, title)
+    await page.reload()
+    await show(heading(page, title))
+  }
+  await page.goto(app + '/permintaan')
+  await page.waitForURL(url => url.pathname === '/masuk')
+  assert.equal(new URL(page.url()).searchParams.get('lanjut'), '/permintaan')
+  await page.goto(app + '/')
+  await page.getByRole('link', { name: 'Tawarkan tiket' }).click()
+  await page.waitForURL(url => url.pathname === '/masuk')
+  assert.equal(new URL(page.url()).searchParams.get('lanjut'), '/tiket-saya')
+  assert.equal(await page.locator('#konten').getByText('A-07', { exact: true }).count(), 0)
+  await page.close()
+}
+
+async function accountLifecycle() {
+  const page = await newPage()
+  const email = 'penguji.browser@tukarslot.test'
+  const original = 'Sandi-Akun-Browser-01!'
+  const replacement = 'Sandi-Baru-Browser-02!'
+
+  await direct(page, '/daftar', 'Daftar')
+  await page.getByLabel('Nama', { exact: true }).fill('Akun Browser')
+  await page.getByLabel('Email', { exact: true }).fill(email)
+  await page.getByLabel('Kata sandi baru', { exact: true }).fill(original)
+  await page.getByRole('button', { name: 'Tampilkan kata sandi' }).click()
+  assert.equal(await page.getByLabel('Kata sandi baru', { exact: true }).getAttribute('type'), 'text')
+  await page.getByRole('button', { name: 'Sembunyikan kata sandi' }).click()
+  await page.getByRole('button', { name: 'Daftar', exact: true }).click()
+  await show(page.getByText('Permintaan pendaftaran diterima.', { exact: true }))
+
+  async function openFromInbox() {
+    const message = (await inboxMessages(fixture.inbox, email))[0]
+    const link = emailLink(message)
+    await page.goto(link.href).catch(() => { throw new Error('Gagal membuka tautan dari inbox tes.') })
+    await page.waitForFunction(() => window.location.hash === '')
+    return link
+  }
+
+  await openFromInbox()
+  await show(heading(page, 'Verifikasi email'))
+  await page.getByRole('button', { name: 'Verifikasi alamat email' }).click()
+  await show(page.getByText('Email terverifikasi.', { exact: true }))
+  await page.getByRole('link', { name: 'Ke halaman Masuk' }).click()
+  await login(page, email, original)
+  await page.waitForURL(app + '/tiket-saya')
+  await show(page.getByText('Anda belum memegang tiket.', { exact: true }))
+
+  const recovery = await newPage()
+  await direct(recovery, '/lupa-kata-sandi', 'Lupa kata sandi')
+  await recovery.getByLabel('Email', { exact: true }).fill(email)
+  await recovery.getByRole('button', { name: 'Kirim tautan pemulihan' }).click()
+  await show(recovery.getByText('Permintaan diterima.', { exact: true }))
+  const resetLink = await openFromInbox()
+  await show(heading(page, 'Atur ulang kata sandi'))
+  await page.getByLabel('Kata sandi baru', { exact: true }).fill(replacement)
+  await page.getByRole('button', { name: 'Simpan kata sandi baru' }).click()
+  await show(page.getByText('Kata sandi diperbarui.', { exact: false }))
+
+  await recovery.goto(resetLink.href).catch(() => { throw new Error('Gagal membuka kembali tautan tes.') })
+  await show(recovery.getByText('Tautan ini sudah dipakai.', { exact: true }))
+  await direct(page, '/masuk?lanjut=%2F%2Funrelated.test', 'Masuk')
+  await login(page, email, original)
+  await show(page.getByText('Email atau kata sandi salah.', { exact: true }))
+  await login(page, email, replacement)
+  await page.waitForURL(app + '/tiket-saya')
+  await page.close()
+  await recovery.close()
+}
+
+async function transfer(databaseUrl) {
+  const seller = await newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })
+  const buyer = await newPage({ viewport: { width: 375, height: 820 }, isMobile: true, hasTouch: true,
+    colorScheme: 'light', reducedMotion: 'reduce' })
+  const visitor = await newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })
+
+  await seller.goto(app + '/tiket-saya')
+  await seller.waitForURL(url => url.pathname === '/masuk')
+  assert.equal(new URL(seller.url()).searchParams.get('lanjut'), '/tiket-saya')
+  await login(seller, demoEmails.seller, process.env.DEMO_SELLER_PASSWORD)
+  await seller.waitForURL(app + '/tiket-saya')
+  await show(seller.getByText('Kursi A-07', { exact: true }))
+  await seller.getByLabel('Harga penawaran (Rp)', { exact: true }).fill('150000')
+  await seller.getByRole('button', { name: 'Tawarkan tiket' }).click()
+  await show(seller.getByText('Penawaran dibuka.', { exact: true }))
+
+  await visitor.goto(app + '/')
+  await show(visitor.getByRole('heading', { name: 'Pendar Malam', exact: true }))
+  await visitor.getByRole('link', { name: 'Jelajahi acara', exact: true }).first().click()
+  await show(heading(visitor, 'Katalog acara'))
+  await show(visitor.getByText('Penjualan awal habis', { exact: true }))
+  await show(visitor.getByText('Tiket ekstra tersedia', { exact: true }))
+  if (!live) {
+    await direct(visitor, '/acara/pendar-malam', 'Pendar Malam')
+    await theme(visitor, 'light')
+    await snapshot(visitor, '02-detail-terang-1440')
+  }
+
+  await direct(buyer, '/acara/pendar-malam', 'Pendar Malam')
+  assert.match(await buyer.getByText(/Rp.*150[.]000/).innerText(), /150[.]000/)
+  await buyer.getByRole('link', { name: 'Ajukan pengalihan' }).click()
+  await buyer.waitForURL(url => url.pathname === '/masuk')
+  assert.equal(new URL(buyer.url()).searchParams.get('lanjut'), '/acara/pendar-malam')
+  await theme(buyer, 'light')
+  await snapshot(buyer, '03-masuk-terang-375')
+  await login(buyer, demoEmails.buyer, process.env.DEMO_BUYER_PASSWORD)
+  await buyer.waitForURL(app + '/acara/pendar-malam')
+  await show(buyer.getByRole('button', { name: 'Ajukan pengalihan' }))
+  assert.equal((await databaseState(databaseUrl)).pending, 0, 'Login hanya mengembalikan tujuan.')
+  await buyer.getByRole('button', { name: 'Ajukan pengalihan' }).click()
+  await show(buyer.getByText('Permintaan pengalihan dikirim.', { exact: true }))
+  await show(buyer.getByText('Menunggu persetujuan', { exact: true }))
+
+  await direct(seller, '/permintaan', 'Permintaan')
+  await seller.getByRole('button', { name: 'Setujui', exact: true }).click()
+  await show(seller.getByText('Tiket dialihkan.', { exact: true }))
+  await direct(seller, '/riwayat', 'Riwayat')
+  await show(seller.getByText('Dialihkan kepada Pembeli Demo', { exact: true }))
+  await direct(seller, '/tiket-saya', 'Tiket Saya')
+  await show(seller.getByText('Anda belum memegang tiket.', { exact: true }))
+
+  await direct(buyer, '/tiket-saya', 'Tiket Saya')
+  await buyer.reload()
+  await show(buyer.getByText('Kursi A-07', { exact: true }))
+  assert.equal(await buyer.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), true)
+  await direct(buyer, '/riwayat', 'Riwayat')
+  await show(buyer.getByText('Diterima dari Penjual Demo', { exact: true }))
+  await direct(buyer, '/akun', 'Akun')
+  await show(buyer.getByText(demoEmails.buyer, { exact: true }))
+  assert.equal(await buyer.getByText(demoEmails.seller, { exact: true }).count(), 0)
+  await direct(buyer, '/permintaan', 'Permintaan')
+  await buyer.reload()
+  await show(buyer.getByText('Tiket dialihkan', { exact: true }))
+  assert.deepEqual(await databaseState(databaseUrl), {
+    seatCode: 'A-07', holder: demoEmails.buyer, transfers: 1, open: 0, pending: 0,
+  })
+  return { buyer, visitor }
+}
+
+async function responsive({ buyer, visitor }) {
+  for (const width of testedWidths) {
+    await viewport(visitor, width)
+    await viewport(buyer, width)
+    for (const mode of ['dark', 'light']) {
+      await visitor.goto(app + '/')
+      await show(visitor.getByRole('heading', { name: 'Pendar Malam', exact: true }))
+      await theme(visitor, mode)
+      await viewport(visitor, width)
+      await audit(visitor, 'Beranda ' + width + ' ' + mode)
+      if (width === 1440 && mode === 'dark') await snapshot(visitor, '01-beranda-gelap-1440')
+      await direct(visitor, '/acara/pendar-malam', 'Pendar Malam')
+      await show(visitor.getByText('Tiket dialihkan', { exact: true }))
+      await viewport(visitor, width)
+      await audit(visitor, 'Detail ' + width + ' ' + mode)
+      await direct(visitor, '/masuk', 'Masuk')
+      await viewport(visitor, width)
+      await audit(visitor, 'Masuk ' + width + ' ' + mode)
+      await direct(buyer, '/tiket-saya', 'Tiket Saya')
+      await theme(buyer, mode)
+      await show(buyer.getByText('Kursi A-07', { exact: true }))
+      await viewport(buyer, width)
+      await audit(buyer, 'Tiket Saya ' + width + ' ' + mode)
+      if (width === 1440 && mode === 'dark') await snapshot(buyer, '04-tiket-saya-gelap-1440')
+    }
+  }
+  await visitor.reload()
+  assert.equal(await visitor.getByLabel('Tema tampilan').inputValue(), 'light')
+  await visitor.getByLabel('Tema tampilan').selectOption('system')
+  await visitor.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+  assert.equal(await visitor.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(19, 15, 32)')
+  await visitor.goto(app + '/')
+  assert.equal(await visitor.locator('.hero-stage .stage-arch').evaluate(node => getComputedStyle(node).animationName), 'none')
+  await visitor.getByRole('main').getByRole('link', { name: 'Jelajahi acara', exact: true }).click()
+  assert.equal(await visitor.getByRole('main').evaluate(node => getComputedStyle(node).transform), 'none')
+  await direct(buyer, '/akun', 'Akun')
+  await buyer.getByRole('button', { name: 'Keluar' }).click()
+  await buyer.waitForURL(url => url.pathname === '/masuk')
+  await buyer.goto(app + '/riwayat')
+  await buyer.waitForURL(url => url.pathname === '/masuk')
 }
 
 try {
-  let url = demoUrl
-  const databaseUrl = fixture?.url ?? process.env.DATABASE_URL
   if (fixture) {
     const frontendPort = await freePort()
     const apiPort = await freePort()
-    url = 'http://127.0.0.1:' + frontendPort
-    stopApi = await startApi(databaseUrl, apiPort, url)
-    stopVite = await startNode(['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port',
-      String(frontendPort), '--strictPort'], frontend, { API_PORT: String(apiPort) }, url + '/api/health')
+    app = 'http://127.0.0.1:' + frontendPort
+    stopApi = await startApi(fixture.url, apiPort, app, fixture.inbox)
+    stopVite = await startNode(['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port',
+      String(frontendPort), '--strictPort'], frontend, { API_PORT: String(apiPort) }, app + '/api/health')
   }
 
+  const databaseUrl = fixture?.url ?? process.env.DATABASE_URL
   assert.deepEqual(await databaseState(databaseUrl), {
-    seatCode: 'A-07', holder: sellerEmail, transfers: 0, open: 0, pending: 0,
-  }, 'Alur lengkap memerlukan fixture awal A-07 di penjual.')
+    seatCode: 'A-07', holder: demoEmails.seller, transfers: 0, open: 0, pending: 0,
+  }, 'Fixture awal memerlukan A-07 di akun penjual.')
 
-  browser = await chromium.launch({
-    executablePath: process.env.CHROMIUM_PATH ?? '/usr/bin/chromium',
-    args: ['--no-sandbox', '--disable-dev-shm-usage'],
-  })
-  const seller = await browser.newPage({ viewport: { width: 1440, height: 900 } })
-  const buyer = await browser.newPage({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true,
-    reducedMotion: 'reduce' })
-  const visitor = await browser.newPage({ viewport: { width: 1440, height: 900 } })
-
-  await visitor.goto(url)
-  await visitor.keyboard.press('Tab')
-  assert.equal(await visitor.evaluate(() => document.activeElement?.textContent), 'Lewati ke katalog')
-  await visitor.keyboard.press('Enter')
-  assert.equal(new URL(visitor.url()).hash, '#katalog')
-
-  await browse(seller, url, 1440)
-  await visible(seller.getByText('Belum ada tiket ekstra yang ditawarkan.'))
-  await login(seller, sellerEmail, process.env.DEMO_SELLER_PASSWORD)
-  await seller.getByLabel('Harga penawaran (Rp)').fill('150000')
-  await seller.getByRole('button', { name: 'Tawarkan A-07' }).click()
-  await visible(seller.getByText('Penawaran dibuka.', { exact: true }))
-  await browse(visitor, url, 1440)
-  await visible(visitor.locator('#detail').getByText('Tersedia', { exact: true }))
-  await visible(visitor.getByRole('link', { name: 'Masuk untuk mengajukan' }))
-  assert.match(await visitor.locator('#detail').getByText(/Rp.*150[.]000/).innerText(), /150[.]000/)
-
-  await browse(buyer, url, 375)
-  assert.equal(await buyer.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), true)
-  await buyer.getByRole('link', { name: 'Masuk untuk mengajukan' }).click()
-  await buyer.getByLabel('Email').fill(buyerEmail)
-  await buyer.getByLabel('Kata sandi').fill(process.env.DEMO_BUYER_PASSWORD)
-  await buyer.getByRole('button', { name: 'Masuk', exact: true }).click()
-  await buyer.getByRole('button', { name: 'Ajukan pengalihan' }).click()
-  await visible(buyer.getByText('Permintaan pengalihan dikirim.'))
-  await visible(buyer.locator('#detail').getByText('Menunggu persetujuan', { exact: true }))
-  await checkWidth(buyer, 375)
-
-  await seller.getByRole('button', { name: 'Segarkan akun' }).click()
-  await visible(seller.getByRole('button', { name: 'Setujui', exact: true }))
-  await seller.getByRole('button', { name: 'Setujui', exact: true }).click()
-  await visible(seller.getByText('Tiket dialihkan.', { exact: true }))
-  await visible(seller.getByText('Dialihkan kepada Pembeli Demo'))
-  await visible(seller.getByText('Anda belum memegang tiket.'))
-
-  await buyer.reload()
-  const owned = buyer.getByRole('region', { name: 'Tiket yang Anda pegang' })
-  await visible(owned.getByText('A-07 · Pendar Malam', { exact: true }))
-  await visible(buyer.getByText('Diterima dari Penjual Demo'))
-  await visible(buyer.locator('#detail').getByText('Tiket dialihkan', { exact: true }))
-  await checkWidth(buyer, 375)
-  await checkWidth(seller, 1440)
-  const after = await databaseState(databaseUrl)
-  assert.deepEqual(after, { seatCode: 'A-07', holder: buyerEmail, transfers: 1, open: 0, pending: 0 })
-  console.log('Chromium 1440 px dan 375 px: listing → pengajuan → persetujuan → muat ulang, lulus.')
-  console.log('PostgreSQL:', JSON.stringify(after))
-  console.log(live ? 'Pengalihan tersimpan di database demo.' : 'Pengalihan diuji di skema PostgreSQL terisolasi.')
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? '/usr/bin/chromium',
+    args: ['--no-sandbox', '--disable-dev-shm-usage'] })
+  if (fixture) {
+    await routes()
+    await accountLifecycle()
+    console.log('Rute langsung, refresh, Back/Forward, fokus keyboard, registrasi, verifikasi dan reset via inbox: lulus.')
+  }
+  const sessions = await transfer(databaseUrl)
+  if (fixture) await responsive(sessions)
+  console.log('Chromium: katalog → A-07 → Masuk → pengajuan → persetujuan → reload, lulus.')
+  console.log('PostgreSQL:', JSON.stringify(await databaseState(databaseUrl)))
+  if (fixture) console.log('Axe WCAG A/AA:', scans, 'pemeriksaan pada 375, 768, dan 1440 px dalam dua tema, 0 pelanggaran.')
+  else console.log('Pengalihan tersimpan di database demo lokal.')
 } finally {
   await browser?.close()
   await stopVite?.()

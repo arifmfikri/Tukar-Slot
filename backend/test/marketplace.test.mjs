@@ -12,7 +12,7 @@ test('reservasi, otorisasi, keputusan ulang, dan satu histori pengalihan', async
     await stop?.()
     await database.close()
   })
-  stop = await startApi(database.url, port, origin)
+  stop = await startApi(database.url, port, origin, database.inbox)
 
   async function post(path, payload, session, options = {}) {
     return fetch(origin + '/api' + path, {

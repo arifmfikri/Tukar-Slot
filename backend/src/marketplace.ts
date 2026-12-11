@@ -6,7 +6,7 @@ export class MarketplaceError extends Error {
   }
 }
 
-async function transact<T>(pool: Pool, operation: (client: PoolClient) => Promise<T>) {
+export async function transact<T>(pool: Pool, operation: (client: PoolClient) => Promise<T>) {
   const client = await pool.connect()
   let releaseError: Error | undefined
   try {

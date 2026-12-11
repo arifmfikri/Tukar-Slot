@@ -18,8 +18,12 @@ TukarSlot mengalihkan hak atas tiket ekstra untuk acara. MVP berisi konser fikti
 - API menentukan identitas dari sesi server dan memeriksa hak atas tiket serta permintaan. Pengajuan pada tiket sendiri, keputusan dari pihak lain, dan keputusan baru pada permintaan terminal ditolak. Pengulangan keputusan identik mengembalikan status sebelumnya. Kedua akun dapat membaca riwayatnya sendiri.
 - Pembayaran, validasi akses di lokasi, pertukaran jadwal, tiket siaga, slot pembatalan, waitlist, dan API publik untuk integrasi berada di luar MVP.
 
+## Akun dan rute
+
+Rute katalog dan detail bersifat publik. Tiket Saya, Permintaan, Riwayat, serta Akun membutuhkan sesi server. Pengguna baru memverifikasi email sebelum aksi pengalihan. Login hanya mengembalikan pengguna ke tujuan internal yang valid. Reset kata sandi memakai tautan sekali pakai dengan masa berlaku 30 menit dan mencabut sesi akun ketika berhasil.
+
 ## Kriteria penerimaan
 
 - A-07 bisa ditawarkan, diajukan, lalu dialihkan dengan dua akun melalui Chromium. Setelah refresh, UI dan PostgreSQL menunjukkan akun pembeli sebagai pemegang dan satu riwayat pengalihan.
 - Permintaan paralel menghasilkan satu reservasi. Percobaan ulang persetujuan tidak menghasilkan perpindahan atau riwayat baru.
-- Katalog, detail acara, dan Tiket Saya dapat digunakan pada lebar 1440 px dan 375 px dengan fokus yang terlihat dan tanpa scroll horizontal.
+- Katalog, detail acara, dan Tiket Saya dapat digunakan pada lebar 375, 768, dan 1440 px pada kedua tema dengan fokus yang terlihat dan tanpa scroll horizontal.

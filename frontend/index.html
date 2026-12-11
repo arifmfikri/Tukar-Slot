@@ -1,10 +1,19 @@
 <!doctype html>
-<html lang="id">
+<html lang="id" data-theme="system">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#100d1f" />
-    <title>TukarSlot · Pasar Tiket Konser</title>
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#fbf5ee" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#130f20" media="(prefers-color-scheme: dark)" />
+    <script>
+      try {
+        const theme = localStorage.getItem('tukarslot-theme');
+        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+      } catch {}
+      history.scrollRestoration = 'manual';
+    </script>
   </head>
   <body>
     <div id="root"></div>
