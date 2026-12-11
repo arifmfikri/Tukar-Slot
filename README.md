@@ -107,11 +107,11 @@ Gunakan dua profil browser terpisah atau satu jendela biasa dan satu jendela pri
 
 Untuk tes Neon, set `TEST_DATABASE_URL` dan `TEST_DATABASE_URL_UNPOOLED` pada branch tes yang diotorisasi. Suite membuat dan menghapus database berakhiran `_test` dengan nama acak. Gunakan role pengujian dengan hak membuat database pada branch tes itu. Role runtime produksi cukup memiliki `CONNECT`, `USAGE` schema dan sequence, `SELECT` pada tabel aplikasi, `INSERT`/`UPDATE` pada tabel yang ditulis aksi pengguna, dan `DELETE` pada sesi, token akun, serta rate limit. Hak DDL berada pada role migrasi. Daftar grant untuk schema `public` yang dikhususkan untuk TukarSlot ada di [Panduan deployment](docs/DEPLOYMENT.md).
 
-Jalankan build dan `npm run db:migrate` dari `backend/` dengan konfigurasi direct yang sudah diperiksa sebelum preview atau aplikasi memakai skema baru. Migrasi `002_account_lifecycle.sql` berlaku maju di atas skema R1. Seed hanya dijalankan eksplisit pada database pengembangan atau tes. Data Anvil dan PostgreSQL R1 berasal dari checkpoint lokal.
+Jalankan build dan `npm run db:migrate` dari `backend/` dengan konfigurasi direct yang sudah diperiksa sebelum preview atau aplikasi memakai skema baru. Migrasi `002_account_lifecycle.sql` berlaku maju di atas skema R1. Seed dijalankan eksplisit pada database pengembangan, tes, atau database Neon preview khusus yang sudah diperiksa. Data Anvil dan PostgreSQL R1 berasal dari checkpoint lokal.
 
 **Vercel.** Buat dua proyek dari repo yang sama. Root **`backend`** menggunakan preset Express dan Node 24. Atur `APP_ORIGIN` ke origin HTTPS frontend yang dipasangkan dan `APP_STAGE` ke `preview` atau `production`. Root **`frontend`** menggunakan preset Vite. Atur `TUKARSLOT_API_ORIGIN` ke origin HTTPS backend pasangan pada environment yang sesuai. Browser memanggil `/api/…` di origin frontend. Rewrite API dijalankan sebelum fallback SPA, dan aset statis mempunyai path sendiri. Pastikan aturan akses preview mengizinkan request dari rewrite dan aplikasi mengembalikan cookie ke origin frontend.
 
-**Email.** Pada backend Vercel, atur `MAIL_TRANSPORT=resend`, `MAIL_FROM` dari domain pengirim yang terverifikasi, dan `RESEND_API_KEY` di environment server. Nonaktifkan click tracking pada domain pengirim untuk tautan akun. Pengiriman dilacak oleh runtime Vercel hingga selesai. Status pemulihan tetap generik untuk alamat yang terdaftar dan alamat yang belum terdaftar. Kegagalan tercatat di log server dengan informasi yang disamarkan.
+**Email.** Preview memakai `MAIL_TRANSPORT=disabled`. Akun demo yang sudah terverifikasi dapat masuk dan memakai fitur tiket. Halaman daftar, permintaan tautan verifikasi, dan pemulihan menjelaskan status layanan email. Untuk pengiriman email pada backend Vercel, atur `MAIL_TRANSPORT=resend`, `MAIL_FROM` dari domain pengirim yang terverifikasi, dan `RESEND_API_KEY` di environment server. Nonaktifkan click tracking pada domain pengirim untuk tautan akun. Pengiriman dilacak oleh runtime Vercel hingga selesai. Status pemulihan tetap generik untuk alamat yang terdaftar dan alamat yang belum terdaftar. Kegagalan tercatat di log server dengan informasi yang disamarkan.
 
 [Integrasi Neon di Vercel](https://neon.com/docs/guides/vercel-managed-integration) · [Pooling Neon](https://neon.com/docs/connect/connection-pooling) · [Express di Vercel](https://vercel.com/docs/frameworks/backend/express) · [Konfigurasi Vercel](https://vercel.com/docs/project-configuration/vercel-ts) · [Resend untuk Node.js](https://resend.com/docs/send-with-nodejs)
 
@@ -128,16 +128,17 @@ npm --prefix backend run db:seed -- --test
 npm --prefix backend test
 npm --prefix frontend run build
 npm --prefix frontend run test:browser
+npm --prefix frontend run test:browser -- --without-email
 npm --prefix frontend run test:browser -- --live-demo
 npm --prefix backend audit
 npm --prefix frontend audit
 ```
 
 - **Build** TypeScript backend dan Vite lulus. Bundle JavaScript awal 392,86 kB (129,51 kB gzip). Audit npm melaporkan 0 kerentanan pada frontend dan backend.
-- **API** lulus 4 tes dan mencakup CSRF dan otorisasi objek, email yang belum terverifikasi, rotasi dan pencabutan sesi, pemulihan berumur 30 menit dengan token sekali pakai, rate limit di dua instance, serta aksi R1 yang bersaing dan berulang.
+- **API** lulus 5 tes dan mencakup validasi target Neon preview, CSRF dan otorisasi objek, email yang belum terverifikasi, rotasi dan pencabutan sesi, pemulihan berumur 30 menit dengan token sekali pakai, rate limit di dua instance, serta aksi R1 yang bersaing dan berulang.
 - **Chromium** mencakup URL langsung, refresh, Back/Forward, tujuan setelah masuk, fokus keyboard, registrasi dan reset lewat inbox tes, serta perpindahan A-07 dari UI hingga PostgreSQL. Suite terisolasi dan demo langsung lulus.
 - **Tampilan** lulus 24 pemeriksaan axe WCAG A/AA pada 375, 768, dan 1440 px dengan kedua tema. Tombol utama mencapai rasio kontras 7,86:1 di tema terang dan 11,20:1 di tema gelap. Reduced motion dan navigasi keyboard juga diperiksa. Empat tangkapan layar tersedia di `cache/r1-routes-visual/`.
-- **Neon, preview Vercel, dan pengiriman Resend** menunggu target dan konfigurasi. Pengujian lokal memakai PostgreSQL lokal dan inbox berbasis berkas. Aplikasi produksi belum dipublikasikan.
+- **Mode preview tanpa email** juga diuji dengan fixture PostgreSQL lokal terisolasi. Chromium melewati masuk, pengajuan, persetujuan, muat ulang, dan keluar. Lihat [panduan deployment](docs/DEPLOYMENT.md) untuk menjalankan tes yang sama pada URL HTTPS Vercel dan database Neon.
 
 ## 🎬 Demo Aplikasi
 

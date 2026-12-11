@@ -96,7 +96,7 @@ export async function startNode(args, cwd, env, health) {
 export function startApi(database, port, origin, inbox) {
   return startNode(['dist/local.js'], backend, {
     DATABASE_URL: database, PORT: String(port), APP_ORIGIN: origin,
-    APP_STAGE: 'test', MAIL_TRANSPORT: 'inbox', MAIL_INBOX_DIR: inbox,
+    APP_STAGE: 'test', MAIL_TRANSPORT: inbox ? 'inbox' : 'disabled', MAIL_INBOX_DIR: inbox ?? '',
   },
     'http://127.0.0.1:' + port + '/api/health')
 }

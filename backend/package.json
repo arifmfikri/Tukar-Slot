@@ -11,7 +11,9 @@
     "start": "node --env-file-if-exists=.env.routes.local dist/local.js",
     "db:migrate": "node --env-file-if-exists=.env.routes.local dist/setup.js migrate",
     "db:seed": "node --env-file-if-exists=.env.routes.local dist/setup.js seed",
-    "test": "node --env-file-if-exists=.env.routes.local --test test/*.test.mjs"
+    "test": "node --env-file-if-exists=.env.routes.local --test test/*.test.mjs",
+    "db:migrate:preview": "node --env-file=.env.preview.local dist/setup.js migrate --preview",
+    "db:seed:preview": "node --env-file=.env.preview.local dist/setup.js seed --preview"
   },
   "dependencies": {
     "@vercel/functions": "4.0.0",

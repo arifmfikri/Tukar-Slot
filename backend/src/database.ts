@@ -27,6 +27,18 @@ export function databaseUrl(raw: string | undefined, access: 'pooled' | 'direct'
   return url.href
 }
 
+export function previewDatabaseName(connectionString: string, env = process.env) {
+  const url = new URL(connectionString)
+  const host = url.hostname.replace(/-pooler(?=\.)/, '')
+  const name = url.pathname.slice(1)
+  if (!host.endsWith('.neon.tech') || host !== env.PREVIEW_DATABASE_HOST ||
+      !/^[a-z][a-z0-9_]*_preview$/.test(name) || name !== env.PREVIEW_DATABASE_NAME ||
+      ['host', 'port', 'database', 'dbname', 'options'].some(key => url.searchParams.has(key))) {
+    throw new Error('URL database tidak cocok dengan endpoint dan nama database Neon preview yang diperiksa.')
+  }
+  return name
+}
+
 export function poolFor(connectionString: string, max = 3) {
   return new pg.Pool({
     connectionString,

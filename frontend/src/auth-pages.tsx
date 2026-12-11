@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useState, type FormEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { ArrowRight, Eye, EyeOff, Ticket } from 'lucide-react'
 import { Link, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, ApiError, errorMessage, type Session, type TokenState } from './api'
@@ -118,6 +118,24 @@ export function LoginPage() {
   </>
 }
 
+function EmailDelivery({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<'checking' | 'available' | 'unavailable' | 'error'>('checking')
+  useEffect(() => {
+    const controller = new AbortController()
+    api<{ emailDelivery: boolean }>('/auth/capabilities', undefined, undefined, controller.signal)
+      .then(result => {
+        if (!controller.signal.aborted) setState(result.emailDelivery ? 'available' : 'unavailable')
+      })
+      .catch(() => { if (!controller.signal.aborted) setState('error') })
+    return () => controller.abort()
+  }, [])
+
+  if (state === 'available') return children
+  if (state === 'checking') return <p className="muted" role="status">Memeriksa layanan email…</p>
+  if (state === 'error') return <Notice error>Status pengiriman email belum dapat diperiksa. Muat ulang halaman.</Notice>
+  return <Notice>Pengiriman email belum aktif. Anda tetap bisa masuk dengan akun yang sudah aktif.</Notice>
+}
+
 export function RegisterPage() {
   const form = useForm()
   const [sent, setSent] = useState(false)
@@ -141,7 +159,7 @@ export function RegisterPage() {
 
   return <>
     <PageTitle title="Daftar" description="Buat akun, lalu verifikasi email untuk menawarkan atau meminta pengalihan tiket." />
-    {sent ? <Notice><strong>Permintaan pendaftaran diterima.</strong>
+    <EmailDelivery>{sent ? <Notice><strong>Permintaan pendaftaran diterima.</strong>
       <p>Jika alamat bisa didaftarkan, tautan verifikasi akan dikirim. Periksa kotak masuk dan folder spam.</p>
       <Link to="/verifikasi-email">Minta tautan verifikasi</Link>
     </Notice> : <form className="form-stack" onSubmit={submit}>
@@ -155,7 +173,7 @@ export function RegisterPage() {
       <PasswordField isNew error={form.errors.password} />
       {form.errors.general && <Notice error>{form.errors.general}</Notice>}
       <button className="button primary" disabled={form.busy}>{form.busy ? 'Mendaftarkan…' : 'Daftar'}</button>
-    </form>}
+    </form>}</EmailDelivery>
     <p className="auth-switch">Sudah punya akun? <Link to="/masuk">Masuk</Link></p>
   </>
 }
@@ -193,7 +211,7 @@ function EmailRequest({ verify }: { verify: boolean }) {
 export function ForgotPage() {
   return <>
     <PageTitle title="Lupa kata sandi" description="Masukkan alamat email untuk meminta tautan pemulihan." />
-    <EmailRequest verify={false} />
+    <EmailDelivery><EmailRequest verify={false} /></EmailDelivery>
     <p className="auth-switch"><Link to="/masuk">Kembali ke Masuk</Link></p>
   </>
 }
@@ -274,7 +292,7 @@ export function EmailLinkPage({ verify = false }: { verify?: boolean }) {
     {state === 'consumed' && <Notice>{verify ? 'Email terverifikasi.' : 'Kata sandi diperbarui. Masuk dengan kata sandi baru.'}</Notice>}
     {verify && ['absent', 'expired', 'invalid', 'used'].includes(state) && <>
       <p className="panel-copy muted">Masukkan alamat email untuk meminta tautan verifikasi baru.</p>
-      <EmailRequest verify />
+      <EmailDelivery><EmailRequest verify /></EmailDelivery>
     </>}
     {!verify && ['absent', 'expired', 'invalid', 'used'].includes(state) && <p className="auth-switch">
       {state === 'absent' && 'Buka tautan dari email untuk membuat kata sandi baru. '}

@@ -1,20 +1,25 @@
 import { readdir, readFile } from 'node:fs/promises'
-import { databaseUrl, poolFor } from './database.js'
+import { databaseUrl, poolFor, previewDatabaseName } from './database.js'
 import { acceptablePassword, demoEmails, hashPassword } from './auth.js'
 
 const mode = process.argv[2]
 const target = process.argv[3]
-if (!['migrate', 'seed'].includes(mode) || (target && target !== '--test')) {
-  throw new Error('Gunakan migrate atau seed, dengan opsi --test jika diperlukan.')
+const test = target === '--test'
+const preview = target === '--preview'
+if (!['migrate', 'seed'].includes(mode) || (target && !test && !preview)) {
+  throw new Error('Gunakan migrate atau seed, dengan opsi --test atau --preview jika diperlukan.')
 }
-const stage = target ? 'test' : process.env.APP_STAGE
-if (mode === 'seed' && (process.env.VERCEL === '1' || !['development', 'test'].includes(stage ?? ''))) {
-  throw new Error('Seed hanya untuk target pengembangan atau pengujian di luar Vercel.')
+const stage = test ? 'test' : process.env.APP_STAGE
+if (preview !== (stage === 'preview') || (preview && process.env.VERCEL === '1')) {
+  throw new Error('Migrasi dan seed preview harus dijalankan dengan konfigurasi preview dari terminal operator.')
+}
+if (mode === 'seed' && (process.env.VERCEL === '1' || !['development', 'test', 'preview'].includes(stage ?? ''))) {
+  throw new Error('Seed hanya untuk target pengembangan, pengujian, atau preview khusus di luar Vercel.')
 }
 const requireNeon = stage === 'preview' || stage === 'production'
-const runtime = databaseUrl(target ? process.env.TEST_DATABASE_URL : process.env.DATABASE_URL, 'pooled', requireNeon)
+const runtime = databaseUrl(test ? process.env.TEST_DATABASE_URL : process.env.DATABASE_URL, 'pooled', requireNeon)
 const connectionString = databaseUrl(
-  target ? process.env.TEST_DATABASE_URL_UNPOOLED : process.env.DATABASE_URL_UNPOOLED, 'direct', requireNeon,
+  test ? process.env.TEST_DATABASE_URL_UNPOOLED : process.env.DATABASE_URL_UNPOOLED, 'direct', requireNeon,
 )
 const runtimeTarget = new URL(runtime)
 const migrationTarget = new URL(connectionString)
@@ -23,13 +28,19 @@ if (runtimeTarget.hostname.replace(/-pooler(?=\.)/, '') !== migrationTarget.host
     ['host', 'port'].some(key => runtimeTarget.searchParams.get(key) !== migrationTarget.searchParams.get(key))) {
   throw new Error('URL pooled dan direct harus menunjuk database pada endpoint yang sama.')
 }
+const previewName = preview ? previewDatabaseName(connectionString) : undefined
+if (preview) previewDatabaseName(runtime)
 const pool = poolFor(connectionString, 1)
 const client = await pool.connect()
 try {
-  if (target || mode === 'seed') {
+  if (preview || test || mode === 'seed') {
     const { rows: [db] } = await client.query<{ name: string }>('SELECT current_database() AS name')
-    const suffix = target || stage === 'test' ? '_test' : '_dev'
-    if (!db.name.endsWith(suffix)) throw new Error('Database fixture harus berakhiran ' + suffix + '.')
+    if (previewName) {
+      if (db.name !== previewName) throw new Error('Database aktif tidak cocok dengan target preview.')
+    } else {
+      const suffix = stage === 'test' ? '_test' : '_dev'
+      if (!db.name.endsWith(suffix)) throw new Error('Database fixture harus berakhiran ' + suffix + '.')
+    }
   }
   await client.query('BEGIN')
   await client.query('SELECT pg_advisory_xact_lock(64451903)')
@@ -72,7 +83,8 @@ try {
     )
   }
   await client.query('COMMIT')
-  console.log(mode === 'migrate' ? 'Migrasi selesai.' : 'Seed Pendar Malam selesai.')
+  const action = mode === 'migrate' ? 'Migrasi selesai.' : 'Seed Pendar Malam selesai.'
+  console.log(previewName ? previewName + ' · ' + action : action)
 } catch (error) {
   await client.query('ROLLBACK')
   throw error

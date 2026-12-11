@@ -4,20 +4,34 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AxeBuilder } from '@axe-core/playwright'
 import { chromium } from 'playwright-core'
+import { databaseUrl, previewDatabaseName } from '../../backend/dist/database.js'
 import { demoEmails } from '../../backend/dist/auth.js'
 import { databaseState, emailLink, freePort, inboxMessages, startApi, startNode, testDatabase } from '../../backend/test/fixture.mjs'
 
 const live = process.argv.includes('--live-demo')
+const preview = process.argv.includes('--preview')
+const withoutEmail = preview || process.argv.includes('--without-email')
 const frontend = fileURLToPath(new URL('../', import.meta.url))
 const proofDirectory = process.env.PROOF_DIR
-const fixture = live ? null : await testDatabase()
+const previewOrigin = preview ? new URL(process.env.APP_ORIGIN) : null
+if (previewOrigin && (process.env.APP_STAGE !== 'preview' || previewOrigin.protocol !== 'https:' ||
+    !previewOrigin.hostname.endsWith('.vercel.app') || previewOrigin.origin !== process.env.APP_ORIGIN)) {
+  throw new Error('Gunakan APP_ORIGIN HTTPS .vercel.app yang sudah diperiksa pada APP_STAGE=preview.')
+}
+const fixture = live || preview ? null : await testDatabase()
 let stopApi, stopVite, browser
-let app = 'http://127.0.0.1:5173'
+let app = previewOrigin?.origin ?? 'http://127.0.0.1:5173'
 let scans = 0
 const testedWidths = [375, 768, 1440]
 
 async function newPage(options) {
   const context = await browser.newContext(options)
+  if (preview && process.env.TUKARSLOT_PREVIEW_BYPASS_SECRET) {
+    await context.route(url => url.origin === app, route => route.continue({ headers: {
+      ...route.request().headers(),
+      'x-vercel-protection-bypass': process.env.TUKARSLOT_PREVIEW_BYPASS_SECRET,
+    } }))
+  }
   return context.newPage()
 }
 
@@ -187,6 +201,14 @@ async function transfer(databaseUrl) {
   assert.equal(new URL(seller.url()).searchParams.get('lanjut'), '/tiket-saya')
   await login(seller, demoEmails.seller, process.env.DEMO_SELLER_PASSWORD)
   await seller.waitForURL(app + '/tiket-saya')
+  if (preview) {
+    const cookies = await seller.context().cookies(app)
+    const session = cookies.find(cookie => cookie.name === '__Host-tukarslot_session')
+    assert.ok(session?.secure && session.httpOnly, 'Cookie sesi HTTPS harus Secure dan HttpOnly.')
+    assert.equal(session.sameSite, 'Lax')
+    assert.equal(session.domain, previewOrigin.hostname)
+    assert.equal(session.path, '/')
+  }
   await show(seller.getByText('Kursi A-07', { exact: true }))
   await seller.getByLabel('Harga penawaran (Rp)', { exact: true }).fill('150000')
   await seller.getByRole('button', { name: 'Tawarkan tiket' }).click()
@@ -280,11 +302,54 @@ async function responsive({ buyer, visitor }) {
   assert.equal(await visitor.locator('.hero-stage .stage-arch').evaluate(node => getComputedStyle(node).animationName), 'none')
   await visitor.getByRole('main').getByRole('link', { name: 'Jelajahi acara', exact: true }).click()
   assert.equal(await visitor.getByRole('main').evaluate(node => getComputedStyle(node).transform), 'none')
+}
+
+async function logout(buyer) {
   await direct(buyer, '/akun', 'Akun')
   await buyer.getByRole('button', { name: 'Keluar' }).click()
   await buyer.waitForURL(url => url.pathname === '/masuk')
+  if (preview) {
+    assert.ok(!(await buyer.context().cookies(app)).some(cookie => cookie.name === '__Host-tukarslot_session'))
+  }
   await buyer.goto(app + '/riwayat')
   await buyer.waitForURL(url => url.pathname === '/masuk')
+  const session = await buyer.evaluate(async () => (await fetch('/api/session')).json())
+  assert.equal(session, null)
+}
+
+async function checkNoEmail() {
+  const page = await newPage()
+  for (const [path, title] of [
+    ['/daftar', 'Daftar'], ['/lupa-kata-sandi', 'Lupa kata sandi'], ['/verifikasi-email', 'Verifikasi email'],
+  ]) {
+    await direct(page, path, title)
+    await show(page.getByText('Pengiriman email belum aktif.', { exact: false }))
+    assert.equal(await page.locator('main form').count(), 0)
+  }
+  const capabilities = await page.evaluate(async () => {
+    const response = await fetch('/api/auth/capabilities')
+    return { status: response.status, cache: response.headers.get('cache-control'), body: await response.json() }
+  })
+  assert.equal(capabilities.status, 200)
+  assert.match(capabilities.cache, /no-store/)
+  assert.deepEqual(capabilities.body, { emailDelivery: false })
+  const headers = { 'Content-Type': 'application/json' }
+  if (preview && process.env.TUKARSLOT_PREVIEW_BYPASS_SECRET) {
+    headers['x-vercel-protection-bypass'] = process.env.TUKARSLOT_PREVIEW_BYPASS_SECRET
+  }
+  const wrongOrigin = await page.request.post(app + '/api/login', {
+    headers: { ...headers, Origin: 'https://invalid.example' },
+    data: {},
+  })
+  assert.equal(wrongOrigin.status(), 403)
+  for (const endpoint of ['/api/register', '/api/password/forgot', '/api/email/resend']) {
+    const disabled = await page.request.post(app + endpoint, {
+      headers: { ...headers, Origin: app }, data: { email: 'fixture@tukarslot.test' },
+    })
+    assert.equal(disabled.status(), 503)
+    assert.equal(Object.keys(await disabled.json()).join(','), 'error')
+  }
+  await page.close()
 }
 
 try {
@@ -292,29 +357,35 @@ try {
     const frontendPort = await freePort()
     const apiPort = await freePort()
     app = 'http://127.0.0.1:' + frontendPort
-    stopApi = await startApi(fixture.url, apiPort, app, fixture.inbox)
+    stopApi = await startApi(fixture.url, apiPort, app, withoutEmail ? undefined : fixture.inbox)
     stopVite = await startNode(['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port',
       String(frontendPort), '--strictPort'], frontend, { API_PORT: String(apiPort) }, app + '/api/health')
   }
 
-  const databaseUrl = fixture?.url ?? process.env.DATABASE_URL
-  assert.deepEqual(await databaseState(databaseUrl), {
+  const connection = fixture?.url ?? databaseUrl(process.env.DATABASE_URL, 'pooled', preview)
+  if (preview) previewDatabaseName(connection)
+  assert.deepEqual(await databaseState(connection), {
     seatCode: 'A-07', holder: demoEmails.seller, transfers: 0, open: 0, pending: 0,
   }, 'Fixture awal memerlukan A-07 di akun penjual.')
 
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? '/usr/bin/chromium',
     args: ['--no-sandbox', '--disable-dev-shm-usage'] })
-  if (fixture) {
+  if (fixture && !withoutEmail) {
     await routes()
     await accountLifecycle()
     console.log('Rute langsung, refresh, Back/Forward, fokus keyboard, registrasi, verifikasi dan reset via inbox: lulus.')
   }
-  const sessions = await transfer(databaseUrl)
-  if (fixture) await responsive(sessions)
+  if (withoutEmail) await checkNoEmail()
+  const sessions = await transfer(connection)
+  if (fixture && !withoutEmail) await responsive(sessions)
+  if (fixture || preview) await logout(sessions.buyer)
   console.log('Chromium: katalog → A-07 → Masuk → pengajuan → persetujuan → reload, lulus.')
-  console.log('PostgreSQL:', JSON.stringify(await databaseState(databaseUrl)))
-  if (fixture) console.log('Axe WCAG A/AA:', scans, 'pemeriksaan pada 375, 768, dan 1440 px dalam dua tema, 0 pelanggaran.')
-  else console.log('Pengalihan tersimpan di database demo lokal.')
+  console.log('PostgreSQL:', JSON.stringify(await databaseState(connection)))
+  if (fixture && !withoutEmail) console.log('Axe WCAG A/AA:', scans, 'pemeriksaan pada 375, 768, dan 1440 px dalam dua tema, 0 pelanggaran.')
+  if (withoutEmail) console.log(preview
+    ? 'Vercel Preview ↔ Neon: cookie HTTPS, origin, logout dan email nonaktif lulus.'
+    : 'Preview lokal terisolasi: origin, logout dan email nonaktif lulus.')
+  if (live) console.log('Pengalihan tersimpan di database demo lokal.')
 } finally {
   await browser?.close()
   await stopVite?.()

@@ -27,7 +27,7 @@ export function authRoutes(pool: Pool, config: ReturnType<typeof appConfig>) {
   }
 
   function requireMailer() {
-    if (!mailer) throw new MarketplaceError(503, 'Layanan email belum tersedia. Coba lagi nanti.')
+    if (!mailer) throw new MarketplaceError(503, 'Pengiriman email belum aktif. Anda tetap bisa masuk dengan akun yang sudah aktif.')
     return mailer
   }
 
@@ -40,6 +40,10 @@ export function authRoutes(pool: Pool, config: ReturnType<typeof appConfig>) {
     if (config.vercel) waitUntil(delivery)
     else await delivery
   }
+
+  router.get('/auth/capabilities', (_req, res) => {
+    res.json({ emailDelivery: Boolean(mailer) })
+  })
 
   router.get('/session', async (req, res) => {
     const token = sessionToken(req)

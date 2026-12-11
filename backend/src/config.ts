@@ -1,4 +1,4 @@
-import { databaseUrl } from './database.js'
+import { databaseUrl, previewDatabaseName } from './database.js'
 
 export function appConfig(env = process.env) {
   let origin: URL
@@ -22,8 +22,7 @@ export function appConfig(env = process.env) {
   if (!Number.isInteger(poolMax) || poolMax < 1 || poolMax > 10) {
     throw new Error('DATABASE_POOL_MAX harus dari 1 sampai 10.')
   }
-  return {
-    origin, vercel, stage, secure, poolMax,
-    connectionString: databaseUrl(env.DATABASE_URL, 'pooled', vercel || stage === 'preview' || stage === 'production'),
-  }
+  const connectionString = databaseUrl(env.DATABASE_URL, 'pooled', vercel || stage === 'preview' || stage === 'production')
+  if (stage === 'preview') previewDatabaseName(connectionString, env)
+  return { origin, vercel, stage, secure, poolMax, connectionString }
 }
