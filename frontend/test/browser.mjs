@@ -6,7 +6,7 @@ import { AxeBuilder } from '@axe-core/playwright'
 import { chromium } from 'playwright-core'
 import { databaseUrl, previewDatabaseName } from '../../backend/dist/database.js'
 import { demoEmails } from '../../backend/dist/auth.js'
-import { databaseState, emailLink, freePort, inboxMessages, startApi, startNode, testDatabase } from '../../backend/test/fixture.mjs'
+import { databaseState, emailLink, freePort, inboxMessages, issuedTicketState, startApi, startNode, testDatabase } from '../../backend/test/fixture.mjs'
 
 const live = process.argv.includes('--live-demo')
 const preview = process.argv.includes('--preview')
@@ -313,6 +313,96 @@ async function responsive({ buyer, visitor }) {
   assert.equal(await visitor.getByRole('main').evaluate(node => getComputedStyle(node).transform), 'none')
 }
 
+
+async function organizerFlow(connection) {
+  const host = await newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })
+  const visitor = await newPage({ viewport: { width: 1440, height: 900 } })
+  const attendee = await newPage({ viewport: { width: 375, height: 820 }, isMobile: true, hasTouch: true,
+    colorScheme: 'light', reducedMotion: 'reduce' })
+  const name = 'Langit Senja'
+
+  await host.goto(app + '/penyelenggara')
+  await host.waitForURL(url => url.pathname === '/masuk')
+  assert.equal(new URL(host.url()).searchParams.get('lanjut'), '/penyelenggara')
+  await login(host, demoEmails.organizer, process.env.DEMO_ORGANIZER_PASSWORD)
+  await host.waitForURL(app + '/penyelenggara')
+  await show(heading(host, 'Penyelenggara'))
+  await show(host.getByRole('heading', { name: 'Pendar Malam' }))
+  await viewport(host, 1440)
+  await audit(host, 'Dashboard penyelenggara desktop gelap')
+  await snapshot(host, '05-penyelenggara-gelap-1440')
+  await host.getByRole('link', { name: 'Buat acara' }).focus()
+  await host.keyboard.press('Enter')
+  await show(heading(host, 'Buat acara'))
+  assert.equal(await host.evaluate(() => document.activeElement.textContent), 'Buat acara')
+  await host.getByLabel('Judul acara').fill(name)
+  await host.getByLabel('Lokasi').fill('Surabaya')
+  await host.getByLabel('Tanggal dan jam (WIB)').fill('2027-06-12T19:30')
+  await host.getByLabel('Deskripsi singkat').fill('Konser fiktif dengan musik independen.')
+  await audit(host, 'Form draf desktop gelap')
+  await host.getByRole('button', { name: 'Simpan draf' }).click()
+  await host.waitForURL(url => /^\/penyelenggara\/acara\/\d+$/.test(url.pathname))
+  await show(heading(host, name))
+  await show(host.getByText('Draf', { exact: true }))
+  const manage = new URL(host.url()).pathname
+  await host.reload()
+  await show(heading(host, name))
+  assert.equal(await host.getByLabel('Tanggal dan jam (WIB)').inputValue(), '2027-06-12T19:30')
+  await host.getByLabel('Lokasi').fill('Bandung')
+  assert.equal(await host.getByRole('button', { name: 'Terbitkan acara' }).isDisabled(), true)
+  await host.getByRole('button', { name: 'Simpan perubahan' }).click()
+  await show(host.getByText('Perubahan disimpan.', { exact: true }))
+
+  await direct(visitor, '/acara', 'Katalog acara')
+  await show(visitor.getByRole('heading', { name: 'Pendar Malam' }))
+  assert.equal(await visitor.getByRole('heading', { name }).count(), 0)
+  await host.getByRole('button', { name: 'Terbitkan acara' }).click()
+  await show(host.getByText('Terbit', { exact: true }))
+  await visitor.reload()
+  await visitor.getByRole('link', { name: 'Lihat detail ' + name }).click()
+  await show(heading(visitor, name))
+  await show(visitor.getByText('Bandung', { exact: true }))
+  await show(visitor.getByText('Belum ada tiket ekstra yang ditawarkan.', { exact: true }))
+  const concert = new URL(visitor.url()).pathname
+
+  await viewport(host, 375)
+  await theme(host, 'light')
+  await audit(host, 'Penerbitan tiket mobile terang')
+  await snapshot(host, '06-penerbitan-terang-375')
+  await host.getByLabel('Email penerima').fill(demoEmails.buyer)
+  await host.getByLabel('Kode tiket').fill(' b-03 ')
+  await host.getByRole('button', { name: 'Terbitkan tiket', exact: true }).click()
+  await show(host.getByText('Tiket B-03 diterbitkan.', { exact: true }))
+
+  await attendee.goto(app + manage)
+  await attendee.waitForURL(url => url.pathname === '/masuk')
+  assert.equal(new URL(attendee.url()).searchParams.get('lanjut'), manage)
+  await login(attendee, demoEmails.buyer, process.env.DEMO_BUYER_PASSWORD)
+  await attendee.waitForURL(app + manage)
+  await show(heading(attendee, 'Akses penyelenggara'))
+  await attendee.getByRole('main').getByRole('link', { name: 'Buka Tiket Saya' }).click()
+  await show(attendee.getByText('Kursi B-03', { exact: true }))
+  assert.equal(await attendee.locator('main').evaluate(node => getComputedStyle(node).transform), 'none')
+  await attendee.reload()
+  const issued = attendee.locator('article').filter({ hasText: 'Kursi B-03' })
+  await show(issued.getByRole('heading', { name }))
+  await viewport(attendee, 375)
+  await audit(attendee, 'Tiket B-03 mobile terang')
+  await issued.getByLabel('Harga penawaran (Rp)').fill('150000')
+  await issued.getByRole('button', { name: 'Tawarkan tiket' }).click()
+  await show(issued.getByText('Sedang ditawarkan', { exact: true }))
+  await direct(visitor, concert, name)
+  await show(visitor.getByRole('heading', { name: 'B-03', exact: true }))
+  await show(visitor.getByText('Tersedia', { exact: true }))
+  await snapshot(attendee, '07-b03-terang-375')
+
+  const stored = await issuedTicketState(connection, concert.split('/').at(-1))
+  assert.deepEqual(stored, [{ status: 'published', seatCode: 'B-03', holder: demoEmails.buyer, priceRupiah: 150000 }])
+  console.log('Chromium R2: draf tersembunyi → acara terbit → B-03 diterbitkan → Tiket Saya setelah reload → penawaran publik, lulus.')
+  console.log('PostgreSQL R2:', JSON.stringify(stored))
+  await Promise.all([host.close(), visitor.close(), attendee.close()])
+}
+
 async function logout(buyer) {
   await direct(buyer, '/akun', 'Akun')
   await buyer.getByRole('button', { name: 'Keluar' }).click()
@@ -384,6 +474,7 @@ try {
   if (withoutEmail) await checkNoEmail()
   const sessions = await transfer(connection)
   if (fixture && !withoutEmail) await responsive(sessions)
+  if (fixture && !withoutEmail) await organizerFlow(connection)
   if (fixture || preview) await logout(sessions.buyer)
   console.log('Chromium: katalog → A-07 → Masuk → pengajuan → persetujuan → reload, lulus.')
   console.log('PostgreSQL:', JSON.stringify(await databaseState(connection)))

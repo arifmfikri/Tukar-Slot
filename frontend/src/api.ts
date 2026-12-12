@@ -15,8 +15,12 @@ export type Concert = {
   initialSaleSoldOut: boolean
   listings: Listing[]
 }
-export type User = { id: number; displayName: string; email: string; emailVerified: boolean }
+export type User = { id: number; displayName: string; email: string; emailVerified: boolean; role: 'participant' | 'organizer' }
 export type Session = { user: User; csrfToken: string }
+export type OrganizerEvent = Pick<Concert, 'slug' | 'name' | 'city' | 'startsAt' | 'description'> & {
+  id: number
+  status: 'draft' | 'published'
+}
 export type TicketItem = { id: number; seatCode: string; eventName: string; listingId: number | null }
 export type Decision = 'approved' | 'rejected' | 'withdrawn'
 export type TransferRequest = {

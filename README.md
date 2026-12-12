@@ -12,6 +12,7 @@ Demo menampilkan **Pendar Malam**, konser fiktif di Bandung, dan kursi **A-07**.
 - Masuk, daftar, verifikasi email, dan pemulihan kata sandi. Halaman akun membutuhkan sesi aktif.
 - **Tiket Saya**, **Permintaan**, **Riwayat**, serta **Akun**. Login dari aksi publik mengembalikan pengguna ke tujuan internal agar pengguna dapat meninjau dan melakukan aksinya sendiri.
 - Satu reservasi aktif per penawaran. Penolakan atau penarikan membuka kembali penawaran. Persetujuan memperbarui pemegang, menutup penawaran, dan mencatat riwayat kedua pihak dalam satu transaksi PostgreSQL.
+- **Penyelenggara** dapat menyunting draf, menerbitkan acara ke katalog, dan menerbitkan tiket ke email peserta terverifikasi. Kode tiket unik per acara.
 - Frost UI dengan tema Terang, Gelap, atau Ikuti sistem. Gerak rute menghormati pengaturan reduced motion.
 
 ## 📁 Struktur Folder
@@ -25,7 +26,7 @@ Tukar-Slot/
 │   └── vercel.mjs       # Rewrite API dan fallback SPA
 ├── backend/
 │   ├── src/             # Express, sesi, rate limit, dan adaptor email
-│   ├── migrations/      # Skema R1 dan migrasi siklus akun
+│   ├── migrations/      # Skema R1, siklus akun, dan dashboard R2
 │   ├── test/            # Tes API dengan database dan inbox sintetis
 │   ├── .env.example
 │   └── vercel.json      # Proyek Express di Vercel
@@ -34,7 +35,7 @@ Tukar-Slot/
     └── MVP.md           # Peran, batas, dan kriteria penerimaan
 ```
 
-Ilustrasi panggung dan avatar motif tiket dirender dengan CSS. Aset serta lisensi font dicatat di [Aset visual](docs/ASSETS.md). Branch revisi adalah `pivot/r1-routes-frost-neon`. Checkpoint marketplace R1 tersedia di `dfde07c` pada `pivot/pasar-tiket-web`.
+Ilustrasi panggung dan avatar motif tiket dirender dengan CSS. Aset serta lisensi font dicatat di [Aset visual](docs/ASSETS.md). R2 dikerjakan di `feat/r2-penyelenggara` dari checkpoint Preview R1 `2ac136f` pada `pivot/r1-routes-frost-neon`.
 
 ## 🛠️ Requirements
 
@@ -101,13 +102,29 @@ Gunakan dua profil browser terpisah atau satu jendela biasa dan satu jendela pri
 3. Pada akun penjual, buka **Permintaan**, segarkan lalu pilih **Setujui**. A-07 muncul di **Tiket Saya** pembeli setelah muat ulang. Riwayat kedua akun mencatat pengalihan.
 4. Untuk mengulang dari keadaan awal, jalankan tes Chromium terisolasi dengan konfigurasi database tes. Seed mempertahankan pemegang dan riwayat yang sudah tercatat.
 
+### 4. Skenario penyelenggara R2
+
+Pada demo Kali R2, buka [Dashboard Penyelenggara](http://127.0.0.1:5174/penyelenggara). R2 memakai PostgreSQL `tukarslot_r2_dev`, API `127.0.0.1:3004`, dan Vite `127.0.0.1:5174`. Sandi fixture disetel di `backend/.env.r2.local` secara lokal.
+
+1. Masuk sebagai `panitia@tukarslot.test` dengan `DEMO_ORGANIZER_PASSWORD`. Buka **Penyelenggara → Buat acara**. Isi judul, lokasi, jadwal WIB, dan deskripsi. Simpan draf lalu pastikan acara belum terlihat di katalog.
+2. Buka kembali draf, simpan perubahan jika ada, lalu klik **Terbitkan acara**. Acara kini dapat dibuka dari katalog.
+3. Di halaman kelola acara, terbitkan `B-03` kepada `pembeli@tukarslot.test`. Akun ini sudah terverifikasi oleh seed demo.
+4. Masuk sebagai pembeli dengan `DEMO_BUYER_PASSWORD`. B-03 tersedia di **Tiket Saya** setelah muat ulang. Isi harga penawaran lalu klik **Tawarkan tiket**. Periksa listing pada halaman detail acara.
+
+Untuk menjalankan pasangan ini dari root di dua terminal, gunakan:
+
+```bash
+(cd backend && node --env-file=.env.r2.local dist/local.js)
+API_PORT=3004 npm --prefix frontend run dev -- --host 127.0.0.1 --port 5174
+```
+
 ## 🌐 Menyiapkan Neon dan Vercel
 
 **Neon.** Siapkan branch pengembangan, preview, dan produksi sesuai lingkungan yang dipakai. Gunakan branch tes khusus dengan database berakhiran `_test` dan fixture sintetis. Simpan rahasia hanya di lingkungan backend. Atur `DATABASE_URL` dari endpoint pooled Neon (`-pooler`) dengan role runtime terbatas. Atur `DATABASE_URL_UNPOOLED` dari endpoint direct pada branch dan database yang sama dengan role migrasi. Backend mewajibkan jenis endpoint yang sesuai dan memakai verifikasi sertifikat TLS `verify-full`. Pool awal per instance maksimum 3 koneksi, dapat disetel melalui `DATABASE_POOL_MAX`.
 
 Untuk tes Neon, set `TEST_DATABASE_URL` dan `TEST_DATABASE_URL_UNPOOLED` pada branch tes yang diotorisasi. Suite membuat dan menghapus database berakhiran `_test` dengan nama acak. Gunakan role pengujian dengan hak membuat database pada branch tes itu. Role runtime produksi cukup memiliki `CONNECT`, `USAGE` schema dan sequence, `SELECT` pada tabel aplikasi, `INSERT`/`UPDATE` pada tabel yang ditulis aksi pengguna, dan `DELETE` pada sesi, token akun, serta rate limit. Hak DDL berada pada role migrasi. Daftar grant untuk schema `public` yang dikhususkan untuk TukarSlot ada di [Panduan deployment](docs/DEPLOYMENT.md).
 
-Jalankan build dan `npm run db:migrate` dari `backend/` dengan konfigurasi direct yang sudah diperiksa sebelum preview atau aplikasi memakai skema baru. Migrasi `002_account_lifecycle.sql` berlaku maju di atas skema R1. Seed dijalankan eksplisit pada database pengembangan, tes, atau database Neon preview khusus yang sudah diperiksa. Data Anvil dan PostgreSQL R1 berasal dari checkpoint lokal.
+Jalankan build dan `npm run db:migrate` dari `backend/` dengan konfigurasi direct yang sudah diperiksa sebelum preview atau aplikasi memakai skema baru. Migrasi `003_organizer_dashboard.sql` berlaku maju, mempertahankan acara terbit dan histori tiket R1. Urutan migrasi Preview dan grant penerbitan tiket ada di [panduan R2](docs/DEPLOYMENT.md#migrasi-r2-pada-neon-dan-vercel-preview). Seed dijalankan eksplisit pada database pengembangan, tes, atau database Neon preview khusus yang sudah diperiksa. Data Anvil dan PostgreSQL R1 berasal dari checkpoint lokal.
 
 **Vercel.** Buat dua proyek dari repo yang sama. Root **`backend`** menggunakan preset Express dan Node 24. Atur `APP_ORIGIN` ke origin HTTPS frontend yang dipasangkan dan `APP_STAGE` ke `preview` atau `production`. Root **`frontend`** menggunakan preset Vite. Atur `TUKARSLOT_API_ORIGIN` ke origin HTTPS backend pasangan pada environment yang sesuai. Browser memanggil `/api/…` di origin frontend. Rewrite API dijalankan sebelum fallback SPA, dan aset statis mempunyai path sendiri. Pastikan aturan akses preview mengizinkan request dari rewrite dan aplikasi mengembalikan cookie ke origin frontend.
 
@@ -139,6 +156,24 @@ npm --prefix frontend audit
 - **Chromium** mencakup URL langsung, refresh, Back/Forward, tujuan setelah masuk, fokus keyboard, registrasi dan reset lewat inbox tes, serta perpindahan A-07 dari UI hingga PostgreSQL. Suite terisolasi dan demo langsung lulus.
 - **Tampilan** lulus 24 pemeriksaan axe WCAG A/AA pada 375, 768, dan 1440 px dengan kedua tema. Tombol utama mencapai rasio kontras 7,86:1 di tema terang dan 11,20:1 di tema gelap. Reduced motion dan navigasi keyboard juga diperiksa. Empat tangkapan layar tersedia di `cache/r1-routes-visual/`.
 - **Mode preview tanpa email** juga diuji dengan fixture PostgreSQL lokal terisolasi. Chromium melewati masuk, pengajuan, persetujuan, muat ulang, dan keluar. Lihat [panduan deployment](docs/DEPLOYMENT.md) untuk menjalankan tes yang sama pada URL HTTPS Vercel dan database Neon.
+
+### Hasil R2 di Kali
+
+Dari root repo, R2 diverifikasi memakai PostgreSQL lokal dengan fixture terisolasi. Sesi demo R2 berjalan terpisah dari database R1.
+
+```bash
+npm --prefix backend run build
+(cd backend && node --env-file=.env.r2.local dist/setup.js migrate)
+(cd backend && node --env-file=.env.r2.local dist/setup.js seed)
+(cd backend && node --env-file=.env.r2.local --test test/*.test.mjs)
+npm --prefix frontend run build
+(cd frontend && PROOF_DIR=../cache/r2-proof node --env-file=../backend/.env.r2.local test/browser.mjs)
+```
+
+- Migrasi dari database kosong dan dari skema R1 lulus. Upgrade skema R1 mempertahankan acara terbit, pemegang A-07, dan satu histori pengalihan.
+- Ketujuh tes API lulus. Peserta dan penyelenggara lain ditolak saat mencoba menerbitkan tiket. Dua penerbitan bersamaan untuk kode yang sama menghasilkan satu tiket.
+- Chromium membuktikan draf tersembunyi, acara terbit masuk katalog, dan B-03 muncul setelah muat ulang. PostgreSQL mencatat B-03 pada akun pembeli dengan penawaran Rp150.000. Alur pengalihan A-07 dan alur email lokal juga lulus.
+- Pemeriksaan axe WCAG A/AA lulus pada 28 pemindaian. Suite memakai lebar 375, 768, dan 1440 px, tema terang dan gelap, serta reduced motion. Bukti layar tersimpan di `cache/r2-proof/`.
 
 ## 🎬 Demo Aplikasi
 

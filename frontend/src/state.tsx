@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, errorMessage, type Concert, type Session } from './api'
 
-function useSource<T>(path: string) {
+export function useSource<T>(path: string) {
   const generation = useRef(0)
   const [value, setValue] = useState<T>()
   const [error, setError] = useState('')

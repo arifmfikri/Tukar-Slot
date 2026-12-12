@@ -23,7 +23,7 @@ export async function freePort() {
   return port
 }
 
-export async function testDatabase() {
+export async function testDatabase({ legacyR1 = false } = {}) {
   const direct = new URL(databaseUrl(process.env.TEST_DATABASE_URL_UNPOOLED, 'direct'))
   const runtime = new URL(databaseUrl(process.env.TEST_DATABASE_URL, 'pooled'))
   assert.equal(runtime.hostname.replace(/-pooler(?=\.)/, ''), direct.hostname)
@@ -48,10 +48,23 @@ export async function testDatabase() {
     direct.pathname = runtime.pathname = '/' + name
     const env = { ...process.env, APP_STAGE: 'test',
       TEST_DATABASE_URL: runtime.href, TEST_DATABASE_URL_UNPOOLED: direct.href }
-    for (const command of ['migrate', 'seed']) {
-      await run(process.execPath, ['dist/setup.js', command, '--test'], { cwd: backend, env })
+    const migrate = () => run(process.execPath, ['dist/setup.js', 'migrate', '--test'], { cwd: backend, env })
+    if (legacyR1) {
+      const baseline = new pg.Pool({ connectionString: direct.href, enableChannelBinding: true })
+      try {
+        await baseline.query('CREATE TABLE schema_migrations (name text PRIMARY KEY)')
+        for (const file of ['001_marketplace.sql', '002_account_lifecycle.sql']) {
+          await baseline.query(await readFile(new URL('../migrations/' + file, import.meta.url), 'utf8'))
+          await baseline.query('INSERT INTO schema_migrations(name) VALUES ($1)', [file])
+        }
+      } finally {
+        await baseline.end()
+      }
+    } else {
+      await migrate()
+      await run(process.execPath, ['dist/setup.js', 'seed', '--test'], { cwd: backend, env })
     }
-    return { url: runtime.href, direct: direct.href, inbox, close }
+    return { url: runtime.href, direct: direct.href, inbox, migrate, close }
   } catch (error) {
     await close()
     throw error
@@ -113,6 +126,19 @@ export async function databaseState(url) {
       FROM tickets t JOIN users u ON u.id = t.owner_id
       JOIN events e ON e.id = t.event_id WHERE e.slug = 'pendar-malam' AND t.seat_code = 'A-07'`)
     return state
+  } finally {
+    await pool.end()
+  }
+}
+
+export async function issuedTicketState(url, slug) {
+  const pool = new pg.Pool({ connectionString: url, enableChannelBinding: true })
+  try {
+    const { rows } = await pool.query(`
+      SELECT e.status, t.seat_code AS "seatCode", u.email AS holder, l.price_rupiah AS "priceRupiah"
+      FROM events e JOIN tickets t ON t.event_id = e.id JOIN users u ON u.id = t.owner_id
+      LEFT JOIN listings l ON l.ticket_id = t.id AND l.transferred_at IS NULL WHERE e.slug = $1`, [slug])
+    return rows
   } finally {
     await pool.end()
   }

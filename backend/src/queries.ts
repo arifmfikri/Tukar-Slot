@@ -17,7 +17,7 @@ export const catalog = `
       JOIN users u ON u.id = l.seller_id
       WHERE t.event_id = e.id
     ), '[]'::json) AS listings
-  FROM events e ORDER BY e.starts_at, e.id`
+  FROM events e WHERE e.status = 'published' ORDER BY e.starts_at, e.id`
 
 export const myAccount = `
   SELECT

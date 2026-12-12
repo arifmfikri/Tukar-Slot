@@ -5,9 +5,16 @@ TukarSlot mengalihkan hak atas tiket ekstra untuk acara. MVP berisi konser fikti
 | Peran | Hak |
 | --- | --- |
 | Pengunjung | Melihat acara dan status tiket ekstra. |
-| Penyelenggara | Menjadi penyelenggara acara dan menerbitkan tiket awal melalui seed demo. |
+| Penyelenggara | Membuat draf acara miliknya, menerbitkannya ke katalog, dan menerbitkan tiket kepada akun beremail terverifikasi. |
 | Pemegang tiket | Membuka satu penawaran atas tiketnya dan menyetujui atau menolak permintaan yang diterima. |
 | Calon pemegang | Mengajukan pengalihan pada penawaran yang tersedia dan menarik permintaan sebelum diputuskan. |
+
+## Aturan penerbitan
+
+- Draf hanya terlihat di dashboard penyelenggara pemilik. Publikasi membuka halaman acara di katalog dan mengaktifkan penerbitan tiket.
+- Registrasi publik membuat akun peserta. Peran penyelenggara berasal dari fixture atau administrasi.
+- Kode tiket dinormalisasi menjadi huruf kapital dan unik per acara. Penerbitan bersamaan untuk kode yang sama hanya menghasilkan satu tiket.
+- Pemegang baru bisa melihat tiket melalui Tiket Saya dan memasangnya sebagai penawaran.
 
 ## Aturan pengalihan
 
@@ -23,6 +30,8 @@ TukarSlot mengalihkan hak atas tiket ekstra untuk acara. MVP berisi konser fikti
 Rute katalog dan detail bersifat publik. Tiket Saya, Permintaan, Riwayat, serta Akun membutuhkan sesi server. Pengguna baru memverifikasi email sebelum aksi pengalihan. Login hanya mengembalikan pengguna ke tujuan internal yang valid. Reset kata sandi memakai tautan sekali pakai dengan masa berlaku 30 menit dan mencabut sesi akun ketika berhasil.
 
 ## Kriteria penerimaan
+
+- Penyelenggara membuat, menyunting, dan menerbitkan acara dari dashboard. B-03 diterbitkan kepada peserta terverifikasi, tampil setelah muat ulang, dan dapat ditawarkan. Peserta serta penyelenggara lain tidak dapat menerbitkan tiket pada acara itu.
 
 - A-07 bisa ditawarkan, diajukan, lalu dialihkan dengan dua akun melalui Chromium. Setelah refresh, UI dan PostgreSQL menunjukkan akun pembeli sebagai pemegang dan satu riwayat pengalihan.
 - Permintaan paralel menghasilkan satu reservasi. Percobaan ulang persetujuan tidak menghasilkan perpindahan atau riwayat baru.

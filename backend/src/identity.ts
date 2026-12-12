@@ -4,11 +4,11 @@ import { transact } from './marketplace.js'
 
 export type Purpose = 'verify' | 'reset'
 export type TokenState = 'valid' | 'expired' | 'used' | 'invalid'
-export type User = { id: number; email: string; displayName: string; emailVerified: boolean }
+export type User = { id: number; email: string; displayName: string; emailVerified: boolean; role: 'participant' | 'organizer' }
 export type Session = { user: User; csrfToken: string }
 
 const userFields = `u.id, u.email, u.display_name AS "displayName",
-  (u.email_verified_at IS NOT NULL) AS "emailVerified"`
+  (u.email_verified_at IS NOT NULL) AS "emailVerified", u.role`
 
 export async function findLogin(pool: Pool, email: string) {
   const result = await pool.query<{ id: number; passwordHash: string }>(

@@ -4,21 +4,31 @@ Gunakan branch Neon dan pasangan proyek Vercel sesuai environment yang disetujui
 
 ## Hak role runtime
 
-Contoh berikut mengasumsikan database `tukarslot_app`, schema `public` khusus aplikasi, dan role login `tukarslot_runtime`. Gunakan role migrasi untuk menjalankan grant setelah kedua migrasi selesai. Role runtime perlu akses SQL biasa. Pastikan role runtime tidak mewarisi hak pemilik schema atau role administrasi.
+Contoh berikut mengasumsikan database `tukarslot_app`, schema `public` khusus aplikasi, dan role login `tukarslot_runtime`. Gunakan role migrasi untuk menjalankan grant setelah migrasi selesai. Role runtime perlu akses SQL biasa. Pastikan role runtime tidak mewarisi hak pemilik schema atau role administrasi.
 
 ```sql
 GRANT CONNECT ON DATABASE tukarslot_app TO tukarslot_runtime;
 GRANT USAGE ON SCHEMA public TO tukarslot_runtime;
 GRANT SELECT ON schema_migrations, users, sessions, events, tickets, listings,
   transfer_requests, ticket_transfers, account_tokens, auth_rate_limits TO tukarslot_runtime;
-GRANT INSERT, UPDATE ON users, listings, transfer_requests, account_tokens, auth_rate_limits TO tukarslot_runtime;
-GRANT UPDATE ON tickets TO tukarslot_runtime;
+GRANT INSERT, UPDATE ON events, listings, transfer_requests, account_tokens, auth_rate_limits TO tukarslot_runtime;
+GRANT INSERT, UPDATE ON tickets TO tukarslot_runtime;
+REVOKE INSERT, UPDATE ON users FROM tukarslot_runtime;
+GRANT INSERT (email, display_name, password_hash) ON users TO tukarslot_runtime;
+GRANT UPDATE (password_hash, email_verified_at) ON users TO tukarslot_runtime;
 GRANT INSERT ON sessions, ticket_transfers TO tukarslot_runtime;
 GRANT DELETE ON sessions, account_tokens, auth_rate_limits TO tukarslot_runtime;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO tukarslot_runtime;
 ```
 
 Gunakan URL pooled dengan role runtime di Vercel. Untuk migrasi, masukkan URL runtime dan URL direct ke environment operator pada pasangan database yang sudah ditinjau. Jalankan `npm ci`, `npm run build` dan `npm run db:migrate` dari `backend/`. Pemeriksaan kesiapan `GET /api/health` memerlukan akses baca `schema_migrations`. Uji akses data dan aksi dari role runtime sebelum mengaktifkan preview bagi penguji.
+
+## Migrasi R2 pada Neon dan Vercel Preview
+
+1. Cocokkan proyek, branch Neon, dan nama database Preview dengan environment operator. Dari branch R2 jalankan `npm --prefix backend run build` dan `npm --prefix backend run db:migrate:preview` memakai endpoint direct dan role migrasi. Migrasi `003_organizer_dashboard.sql` menandai acara R1 sebagai terbit, memberi peran penyelenggara kepada pemilik acara lama, dan menambahkan format kode tiket yang kanonis. Periksa terlebih dahulu kode lama bila fixture pernah diubah secara manual. Kode harus terdiri dari 1–32 huruf kapital ASCII, angka, atau tanda hubung di antara bagian kode. Migrasi membatalkan seluruh perubahan jika ada kode lama yang tidak memenuhi constraint.
+2. Terapkan grant di atas untuk role runtime yang sebenarnya. R2 membutuhkan `INSERT` dan `UPDATE` atas `events`, `INSERT` atas `tickets`, serta akses sequence. Batasi perubahan `users.role` ke role migrasi atau administrator. Periksa `schema_migrations` untuk `003_organizer_dashboard.sql` dan cek Pendar Malam masih terbit beserta pemegang dan histori A-07. Seed hanya untuk fixture sintetis yang memang memerlukan akun demo.
+3. Siapkan backend R2, pastikan `/api/health` merespons `{"status":"ok"}`, lalu pasangkan frontend Preview R2 dengan backend tersebut. Arahkan pengujian ke pasangan R2 sebelum penyelenggara mulai membuat draf. Gunakan database atau branch uji terpisah bila ingin mengulang alur A-07 dari awal.
+4. Uji katalog sebagai pengunjung, lalu masuk sebagai penyelenggara untuk membuat draf, menerbitkan acara dan menerbitkan tiket. Masuk sebagai penerima untuk memeriksa tiket setelah muat ulang. Verifikasi kepemilikan dan satu baris tiket untuk kode tersebut di Neon.
 
 ## Seed Neon khusus preview
 

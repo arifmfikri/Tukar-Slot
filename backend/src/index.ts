@@ -5,6 +5,8 @@ import { appConfig } from './config.js'
 import { poolFor } from './database.js'
 import { readSession, type Session } from './identity.js'
 import { listTicket, MarketplaceError, requestTransfer, resolveTransfer } from './marketplace.js'
+import { createEvent, eventInput, issueTicket, ownEvent, ownEvents, publishEvent, ticketInput,
+  updateDraft } from './organizer.js'
 import { catalog, myAccount } from './queries.js'
 import { authRoutes } from './routes-auth.js'
 
@@ -44,7 +46,7 @@ api.use((req, res, next) => {
 api.use(express.json({ limit: '8kb' }))
 
 api.get('/health', async (_req, res) => {
-  const ready = await pool.query("SELECT 1 FROM schema_migrations WHERE name = '002_account_lifecycle.sql'")
+  const ready = await pool.query("SELECT 1 FROM schema_migrations WHERE name = '003_organizer_dashboard.sql'")
   res.status(ready.rowCount ? 200 : 503).json({ status: ready.rowCount ? 'ok' : 'migration-required' })
 })
 api.get('/events', async (_req, res) => res.json((await pool.query(catalog)).rows))
@@ -65,6 +67,33 @@ const verified: RequestHandler = (_req, res, next) => {
   if (!sessionOf(res).user.emailVerified) throw new MarketplaceError(403, 'Verifikasi email untuk melanjutkan.')
   next()
 }
+
+const organizer: RequestHandler = (_req, res, next) => {
+  if (sessionOf(res).user.role !== 'organizer') {
+    throw new MarketplaceError(403, 'Halaman ini khusus penyelenggara.')
+  }
+  next()
+}
+
+api.use('/organizer', signedIn, organizer)
+api.get('/organizer/events', async (_req, res) => {
+  res.json(await ownEvents(pool, sessionOf(res).user.id))
+})
+api.get('/organizer/events/:id', async (req, res) => {
+  res.json(await ownEvent(pool, sessionOf(res).user.id, readId(req.params.id)))
+})
+api.post('/organizer/events', verified, async (req, res) => {
+  res.status(201).json(await createEvent(pool, sessionOf(res).user.id, eventInput(req.body)))
+})
+api.post('/organizer/events/:id/draft', verified, async (req, res) => {
+  res.json(await updateDraft(pool, sessionOf(res).user.id, readId(req.params.id), eventInput(req.body)))
+})
+api.post('/organizer/events/:id/publish', verified, async (req, res) => {
+  res.json(await publishEvent(pool, sessionOf(res).user.id, readId(req.params.id)))
+})
+api.post('/organizer/events/:id/tickets', verified, async (req, res) => {
+  res.status(201).json(await issueTicket(pool, sessionOf(res).user.id, readId(req.params.id), ticketInput(req.body)))
+})
 
 api.post('/logout', signedIn, async (req, res) => {
   await pool.query('DELETE FROM sessions WHERE token_hash = $1', [tokenHash(auth.sessionToken(req)!)])

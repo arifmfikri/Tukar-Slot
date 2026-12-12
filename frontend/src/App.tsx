@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { BrowserRouter, Link, NavLink, Outlet, Route, Routes, useLocation, useNavigationType } from 'react-router-dom'
 import { AccountPage, HistoryPage, ProtectedLayout, RequestsPage, TicketsPage } from './account-pages'
 import { AuthLayout, EmailLinkPage, ForgotPage, LoginPage, RegisterPage } from './auth-pages'
+import { OrganizerCreate, OrganizerHome, OrganizerLayout, OrganizerManage } from './organizer-pages'
 import { CatalogPage, EventPage, HomePage, NotFound } from './public-pages'
 import { AppData, useSession } from './state'
 import { Avatar, Brand } from './ui'
@@ -112,6 +113,11 @@ function RouteTransition() {
           <Route path="/permintaan" element={<RequestsPage />} />
           <Route path="/riwayat" element={<HistoryPage />} />
           <Route path="/akun" element={<AccountPage />} />
+          <Route element={<OrganizerLayout />}>
+            <Route path="/penyelenggara" element={<OrganizerHome />} />
+            <Route path="/penyelenggara/acara/baru" element={<OrganizerCreate />} />
+            <Route path="/penyelenggara/acara/:id" element={<OrganizerManage />} />
+          </Route>
         </Route>
         <Route path="*" element={<NotFound />} />
       </Routes>

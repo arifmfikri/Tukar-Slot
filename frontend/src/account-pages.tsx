@@ -1,4 +1,4 @@
-import { ArrowRight, History, Inbox, LogOut, RotateCw, Ticket, UserRound } from 'lucide-react'
+import { ArrowRight, History, Inbox, LogOut, RotateCw, Ticket, UserRound, CalendarDays } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Navigate, NavLink, Outlet, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import { api, ApiError, errorMessage, type Account, type Decision, type Session, type TransferRequest } from './api'
@@ -10,7 +10,7 @@ const navigation = [
   { path: '/tiket-saya', label: 'Tiket Saya', icon: Ticket },
   { path: '/permintaan', label: 'Permintaan', icon: Inbox },
   { path: '/riwayat', label: 'Riwayat', icon: History },
-  { path: '/akun', label: 'Akun', icon: UserRound },
+  { path: '/akun', label: 'Akun', icon: UserRound, CalendarDays },
 ]
 
 const decisionLabels = {
@@ -92,6 +92,9 @@ function AccountLayout({ session }: { session: Session }) {
   return <div className="account-layout">
     <nav className="account-nav" aria-label="Halaman akun">
       <div className="account-identity"><Avatar user={session.user} /><strong>{session.user.displayName}</strong></div>
+      {session.user.role === 'organizer' && (
+        <NavLink to="/penyelenggara"><CalendarDays size={17} aria-hidden="true" />Penyelenggara</NavLink>
+      )}
       {navigation.map(({ path, label, icon: Icon }) =>
         <NavLink key={path} to={path}><Icon size={17} aria-hidden="true" />{label}</NavLink>)}
     </nav>

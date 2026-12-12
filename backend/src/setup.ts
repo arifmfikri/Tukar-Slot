@@ -62,16 +62,17 @@ try {
     for (const { email, name, password } of accounts) {
       if (!acceptablePassword(password)) throw new Error('Isi semua kata sandi demo dengan 12–128 byte.')
       await client.query(
-        `INSERT INTO users(email, display_name, password_hash, email_verified_at) VALUES ($1, $2, $3, now())
+        `INSERT INTO users(email, display_name, password_hash, email_verified_at, role) VALUES ($1, $2, $3, now(), $4)
           ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash,
-            email_verified_at = COALESCE(users.email_verified_at, EXCLUDED.email_verified_at)`,
-        [email, name, await hashPassword(password)],
+            email_verified_at = COALESCE(users.email_verified_at, EXCLUDED.email_verified_at),
+            role = CASE WHEN EXCLUDED.role = 'organizer' THEN EXCLUDED.role ELSE users.role END`,
+        [email, name, await hashPassword(password), email === demoEmails.organizer ? 'organizer' : 'participant'],
       )
     }
     await client.query(
-      `INSERT INTO events (organizer_id, slug, name, city, starts_at, description, initial_sale_sold_out)
+      `INSERT INTO events (organizer_id, slug, name, city, starts_at, description, initial_sale_sold_out, status)
         SELECT id, 'pendar-malam', 'Pendar Malam', 'Bandung', '2026-12-19 19:00:00+07',
-               'Konser fiktif di Bandung. Lihat tiket ekstra yang ditawarkan penonton.', true
+               'Konser fiktif di Bandung. Lihat tiket ekstra yang ditawarkan penonton.', true, 'published'
         FROM users WHERE email = $1 ON CONFLICT (slug) DO NOTHING`,
       [demoEmails.organizer],
     )
