@@ -54,7 +54,7 @@ GIT_CEILING_DIRECTORIES="$EXPORT_PARENT" TUKARSLOT_API_ORIGIN="$BACKEND_PREVIEW_
   --build-env "TUKARSLOT_API_ORIGIN=$BACKEND_PREVIEW_ORIGIN" --yes
 ```
 
-Pasangkan satu origin frontend preview yang stabil untuk `APP_ORIGIN` backend. Pastikan aturan proteksi deployment mengizinkan rewrite frontend menuju backend. Jika pengujian browser memakai token bypass preview, masukkan `TUKARSLOT_PREVIEW_BYPASS_SECRET` hanya ke file environment operator. Gunakan nilai untuk proyek frontend yang sudah diperiksa.
+Pasangkan satu origin frontend preview yang stabil untuk `APP_ORIGIN` backend. Jika backend preview memakai proteksi, set flag build `TUKARSLOT_PROTECTED_BACKEND=1` pada frontend. Isi `TUKARSLOT_BACKEND_PROTECTION_BYPASS` sebagai environment sensitif Preview frontend memakai token automation dari proyek backend pasangan. Routing Vercel menambahkan header hanya ke rewrite `/api/`. Untuk Chromium, utamakan token OIDC pengembangan dari proyek frontend. Jika pengujian browser memakai token automation preview, masukkan `TUKARSLOT_PREVIEW_BYPASS_SECRET` hanya ke file environment operator. Gunakan nilai untuk proyek frontend yang sudah diperiksa.
 
 ## Cek preview
 

@@ -24,13 +24,22 @@ let app = previewOrigin?.origin ?? 'http://127.0.0.1:5173'
 let scans = 0
 const testedWidths = [375, 768, 1440]
 
+function previewHeaders() {
+  if (!preview) return {}
+  if (process.env.VERCEL_OIDC_TOKEN) {
+    return { 'x-vercel-trusted-oidc-idp-token': process.env.VERCEL_OIDC_TOKEN }
+  }
+  const secret = process.env.TUKARSLOT_PREVIEW_BYPASS_SECRET
+  return secret ? { 'x-vercel-protection-bypass': secret } : {}
+}
+
 async function newPage(options) {
   const context = await browser.newContext(options)
-  if (preview && process.env.TUKARSLOT_PREVIEW_BYPASS_SECRET) {
-    await context.route(url => url.origin === app, route => route.continue({ headers: {
-      ...route.request().headers(),
-      'x-vercel-protection-bypass': process.env.TUKARSLOT_PREVIEW_BYPASS_SECRET,
-    } }))
+  const headers = previewHeaders()
+  if (Object.keys(headers).length) {
+    await context.route(url => url.origin === app, route => route.continue({
+      headers: { ...route.request().headers(), ...headers },
+    }))
   }
   return context.newPage()
 }
@@ -333,10 +342,7 @@ async function checkNoEmail() {
   assert.equal(capabilities.status, 200)
   assert.match(capabilities.cache, /no-store/)
   assert.deepEqual(capabilities.body, { emailDelivery: false })
-  const headers = { 'Content-Type': 'application/json' }
-  if (preview && process.env.TUKARSLOT_PREVIEW_BYPASS_SECRET) {
-    headers['x-vercel-protection-bypass'] = process.env.TUKARSLOT_PREVIEW_BYPASS_SECRET
-  }
+  const headers = { 'Content-Type': 'application/json', ...previewHeaders() }
   const wrongOrigin = await page.request.post(app + '/api/login', {
     headers: { ...headers, Origin: 'https://invalid.example' },
     data: {},
